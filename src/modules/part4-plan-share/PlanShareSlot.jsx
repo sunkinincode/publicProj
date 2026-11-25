@@ -1,16 +1,706 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { comparePlansById } from './planDiffAndJson.js';
+import { useMultiPlan } from './useMultiPlan.js';
+import './planShare.css';
+
+const TAB_TITLES = {
+  manage: 'จัดการแผนสำรอง A/B/C',
+  diff: 'เปรียบเทียบความต่างระหว่างแผน',
+  json: 'สำรองและกู้คืนไฟล์ JSON',
+};
+
+function formatCreditDeltaPhrase(creditDelta) {
+  if (creditDelta > 0) {
+    return `หน่วยกิตเพิ่ม +${creditDelta} นก.`;
+  }
+  if (creditDelta < 0) {
+    return `หน่วยกิตลด ${creditDelta} นก.`;
+  }
+  return 'หน่วยกิตเท่าเดิม';
+}
+
+function formatSlotHint(course) {
+  const slots = course?.section?.slots;
+  if (!Array.isArray(slots) || slots.length === 0) {
+    return 'ออนไลน์ไม่ระบุเวลา';
+  }
+  return course.section.dayTime || `${slots.length} คาบ`;
+}
 
 /**
- * TODO (คนที่ 4 - Multi-Plan, Share Link/QR & Friend Compare Lead):
- * สร้างฟีเจอร์ในส่วนนี้:
- * 1. ระบบสลับแผนสำรอง Plan A / Plan B / Plan C เผื่อ Section เต็มในวันลงทะเบียนจริง
- * 2. ปุ่มแชร์ตารางเป็นลิงก์หรือ QR Code เพื่อส่งต่อ/เปิดบนอุปกรณ์อื่น
- * 3. หน้าต่างเปรียบเทียบตารางกับเพื่อนเพื่อค้นหา "คาบว่างตรงกัน"
+ * โมดูลส่วนที่ 4 (Phase 1 + Phase 2):
+ * - แถบสลับแผน A / B / C บน Topbar
+ * - Popover 3 แท็บ: "แผนของฉัน" / "เทียบแผน" / "สำรองไฟล์"
  */
-export function PlanShareSlot() {
+export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
+  const {
+    planIds,
+    activePlanId,
+    plans,
+    planList,
+    storageError,
+    switchPlan,
+    renamePlan,
+    resetPlan,
+    clonePlan,
+    copyCoursesToPlan,
+    exportPlanJson,
+    importPlanJson,
+  } = useMultiPlan({ enrolledCourses, onReplaceSchedule });
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('manage'); // 'manage' | 'diff' | 'json'
+
+  // Tab 1: Plan cards + collapsible cross-plan copy
+  const [editingPlanId, setEditingPlanId] = useState(null);
+  const [draftName, setDraftName] = useState('');
+  const [isCopyOpen, setIsCopyOpen] = useState(false);
+  const [sourcePlanId, setSourcePlanId] = useState(activePlanId);
+  const [targetPlanId, setTargetPlanId] = useState(activePlanId === 'A' ? 'B' : 'A');
+  const [copyScope, setCopyScope] = useState('all'); // 'all' | 'selected'
+  const [copyMode, setCopyMode] = useState('replace'); // 'replace' | 'merge'
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
+
+  // Tab 2: Plan Diff
+  const [diffBaseId, setDiffBaseId] = useState('A');
+  const [diffTargetId, setDiffTargetId] = useState('B');
+
+  // Tab 3: Backup & Restore JSON
+  const [exportPlanId, setExportPlanId] = useState(activePlanId);
+  const [importTargetId, setImportTargetId] = useState(activePlanId);
+  const [importMode, setImportMode] = useState('replace'); // 'replace' | 'merge'
+  const [applyImportedName, setApplyImportedName] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const [feedback, setFeedback] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  useEffect(() => {
+    setExportPlanId(activePlanId);
+    setImportTargetId(activePlanId);
+  }, [activePlanId]);
+
+  useEffect(() => {
+    if (sourcePlanId === targetPlanId) {
+      const nextTarget = planIds.find((id) => id !== sourcePlanId) || 'B';
+      setTargetPlanId(nextTarget);
+    }
+    setSelectedSubjectIds([]);
+  }, [sourcePlanId, targetPlanId, planIds]);
+
+  const sourcePlan = plans[sourcePlanId];
+  const sourceCourses = sourcePlan?.courses || [];
+
+  const diffResult = useMemo(
+    () => comparePlansById(plans, diffBaseId, diffTargetId),
+    [plans, diffBaseId, diffTargetId]
+  );
+
+  const diffChangedCount =
+    diffResult.added.length + diffResult.removed.length + diffResult.changedSection.length;
+
+  function clearMessages() {
+    setFeedback('');
+    setActionError('');
+  }
+
+  function handleSelectTab(nextTab) {
+    setActiveTab(nextTab);
+    clearMessages();
+  }
+
+  function handleStartRename(plan) {
+    setEditingPlanId(plan.id);
+    setDraftName(plan.name);
+    clearMessages();
+  }
+
+  function handleSubmitRename(e, planId) {
+    e.preventDefault();
+    if (!draftName.trim()) {
+      return;
+    }
+    renamePlan(planId, draftName);
+    setEditingPlanId(null);
+    setActionError('');
+    setFeedback(`เปลี่ยนชื่อแผน ${planId} เรียบร้อยแล้ว`);
+  }
+
+  function handleToggleSubject(subjectId) {
+    setSelectedSubjectIds((prev) =>
+      prev.includes(subjectId) ? prev.filter((id) => id !== subjectId) : [...prev, subjectId]
+    );
+  }
+
+  function handleExecuteCopy() {
+    if (sourcePlanId === targetPlanId || sourceCourses.length === 0) {
+      return;
+    }
+
+    clearMessages();
+    if (copyScope === 'selected') {
+      if (selectedSubjectIds.length === 0) {
+        setActionError('กรุณาเลือกรายวิชาอย่างน้อย 1 วิชาที่ต้องการคัดลอก');
+        return;
+      }
+      copyCoursesToPlan(sourcePlanId, targetPlanId, selectedSubjectIds, {
+        mode: copyMode,
+        overwriteExisting: true,
+      });
+      setFeedback(
+        `คัดลอก ${selectedSubjectIds.length} วิชาจากแผน ${sourcePlanId} ไปยังแผน ${targetPlanId} แล้ว`
+      );
+      return;
+    }
+
+    clonePlan(sourcePlanId, targetPlanId, {
+      mode: copyMode,
+      overwriteExisting: true,
+    });
+    setFeedback(
+      `${copyMode === 'replace' ? 'คัดลอกแทนที่' : 'เพิ่มรวม'}รายวิชาทั้งหมดจากแผน ${sourcePlanId} ไปยังแผน ${targetPlanId} แล้ว`
+    );
+  }
+
+  function handleExportJson() {
+    clearMessages();
+    const result = exportPlanJson(exportPlanId);
+    if (!result) {
+      setActionError('ไม่สามารถส่งออกแผนนี้ได้');
+      return;
+    }
+
+    try {
+      const blob = new Blob([result.jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = result.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      setFeedback(`ส่งออกแผน ${exportPlanId} เป็นไฟล์ ${result.filename} แล้ว`);
+    } catch {
+      setActionError('ไม่สามารถสร้างไฟล์ดาวน์โหลดได้ในเบราว์เซอร์นี้');
+    }
+  }
+
+  async function handleImportFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) {
+      return;
+    }
+
+    clearMessages();
+    try {
+      const rawText = await file.text();
+      const result = importPlanJson(importTargetId, rawText, {
+        mode: importMode,
+        overwriteExisting: true,
+        applyName: applyImportedName,
+      });
+
+      if (!result.ok) {
+        setActionError(result.error || 'นำเข้าไฟล์ JSON ไม่สำเร็จ');
+        return;
+      }
+
+      setFeedback(
+        `นำเข้า ${result.importedCount} วิชาลงแผน ${result.planId} เรียบร้อย (รวม ${result.courseCount} วิชา)`
+      );
+    } catch {
+      setActionError('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้');
+    }
+  }
+
+  const copyDisabled =
+    sourceCourses.length === 0 || (copyScope === 'selected' && selectedSubjectIds.length === 0);
+
   return (
-    <div className="module-slot-pill" title="พื้นที่สำหรับฟีเจอร์ของคนที่ 4 (แผน A/B/C · แชร์ QR · เทียบตารางเพื่อน)">
-      ส่วนที่ 4: แผนสำรอง &amp; แชร์ (TODO)
+    <div className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
+      <div className="part4-plan-tabs" role="tablist" aria-label="เลือกแผนตารางเรียน">
+        {planList.map((plan) => (
+          <button
+            key={plan.id}
+            type="button"
+            role="tab"
+            aria-selected={plan.isActive}
+            className={`part4-plan-tab${plan.isActive ? ' is-active' : ''}`}
+            title={`${plan.name} · ${plan.stats.courseCount} วิชา (${plan.stats.totalCredits} นก.)`}
+            onClick={() => switchPlan(plan.id)}
+          >
+            <span>แผน {plan.id}</span>
+            <span className="part4-plan-count">{plan.stats.courseCount}</span>
+          </button>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        className={`part4-manage-btn${isOpen ? ' is-open' : ''}`}
+        aria-expanded={isOpen}
+        onClick={() => {
+          setIsOpen((prev) => !prev);
+          clearMessages();
+        }}
+      >
+        จัดการแผน A/B/C
+      </button>
+
+      {isOpen && (
+        <div className="part4-popover" role="dialog" aria-label={TAB_TITLES[activeTab]}>
+          <div className="part4-popover-header">
+            <h3 className="part4-popover-title">{TAB_TITLES[activeTab]}</h3>
+            <button
+              type="button"
+              className="part4-close-btn"
+              onClick={() => setIsOpen(false)}
+              aria-label="ปิดหน้าต่างจัดการแผน"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="part4-subtabs" role="tablist" aria-label="หมวดจัดการแผน">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'manage'}
+              className={`part4-subtab${activeTab === 'manage' ? ' is-active' : ''}`}
+              onClick={() => handleSelectTab('manage')}
+            >
+              แผนของฉัน
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'diff'}
+              className={`part4-subtab${activeTab === 'diff' ? ' is-active' : ''}`}
+              onClick={() => handleSelectTab('diff')}
+            >
+              เทียบแผน
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'json'}
+              className={`part4-subtab${activeTab === 'json' ? ' is-active' : ''}`}
+              onClick={() => handleSelectTab('json')}
+            >
+              สำรองไฟล์
+            </button>
+          </div>
+
+          {activeTab === 'manage' && (
+            <div className="part4-tab-body">
+              <div className="part4-plan-list">
+                {planList.map((plan) => (
+                  <div
+                    key={plan.id}
+                    className={`part4-plan-row${plan.isActive ? ' is-active' : ''}`}
+                  >
+                    <div className="part4-plan-row-top">
+                      <span className="part4-plan-row-title">{plan.name}</span>
+                      <span className="part4-plan-row-meta">
+                        {plan.stats.courseCount} วิชา · {plan.stats.totalCredits} นก.
+                      </span>
+                    </div>
+
+                    {editingPlanId === plan.id ? (
+                      <form
+                        className="part4-inline-form"
+                        onSubmit={(e) => handleSubmitRename(e, plan.id)}
+                      >
+                        <input
+                          type="text"
+                          className="part4-input"
+                          value={draftName}
+                          maxLength={40}
+                          onChange={(e) => setDraftName(e.target.value)}
+                          aria-label={`ชื่อใหม่สำหรับแผน ${plan.id}`}
+                        />
+                        <button type="submit" className="part4-btn-xs is-primary">
+                          บันทึก
+                        </button>
+                        <button
+                          type="button"
+                          className="part4-btn-xs"
+                          onClick={() => setEditingPlanId(null)}
+                        >
+                          ยกเลิก
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="part4-plan-row-actions">
+                        <button
+                          type="button"
+                          className={`part4-btn-xs${plan.isActive ? ' is-primary' : ''}`}
+                          disabled={plan.isActive}
+                          onClick={() => switchPlan(plan.id)}
+                        >
+                          {plan.isActive ? 'กำลังใช้งาน' : 'ใช้งาน'}
+                        </button>
+                        <button
+                          type="button"
+                          className="part4-btn-xs"
+                          onClick={() => handleStartRename(plan)}
+                        >
+                          เปลี่ยนชื่อ
+                        </button>
+                        <button
+                          type="button"
+                          className="part4-btn-xs is-danger"
+                          disabled={plan.stats.courseCount === 0}
+                          onClick={() => {
+                            resetPlan(plan.id);
+                            setActionError('');
+                            setFeedback(`ล้างรายวิชาในแผน ${plan.id} แล้ว`);
+                          }}
+                        >
+                          ล้างวิชา
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="part4-collapse-wrap">
+                <button
+                  type="button"
+                  className={`part4-collapse-toggle${isCopyOpen ? ' is-open' : ''}`}
+                  aria-expanded={isCopyOpen}
+                  onClick={() => {
+                    setIsCopyOpen((prev) => !prev);
+                    clearMessages();
+                  }}
+                >
+                  <span>{isCopyOpen ? '− ซ่อนตัวเลือกคัดลอกข้ามแผน' : '+ คัดลอกวิชาข้ามแผน'}</span>
+                </button>
+
+                {isCopyOpen && (
+                  <div className="part4-collapse-panel">
+                    <div className="part4-field-row">
+                      <div className="part4-field">
+                        <label className="part4-field-label" htmlFor="part4CopySource">
+                          ต้นทาง
+                        </label>
+                        <select
+                          id="part4CopySource"
+                          className="part4-select"
+                          value={sourcePlanId}
+                          onChange={(e) => setSourcePlanId(e.target.value)}
+                        >
+                          {planIds.map((id) => (
+                            <option key={id} value={id}>
+                              แผน {id} ({plans[id].courses.length} วิชา)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="part4-field">
+                        <label className="part4-field-label" htmlFor="part4CopyTarget">
+                          ปลายทาง
+                        </label>
+                        <select
+                          id="part4CopyTarget"
+                          className="part4-select"
+                          value={targetPlanId}
+                          onChange={(e) => setTargetPlanId(e.target.value)}
+                        >
+                          {planIds
+                            .filter((id) => id !== sourcePlanId)
+                            .map((id) => (
+                              <option key={id} value={id}>
+                                แผน {id} ({plans[id].courses.length} วิชา)
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="part4-radio-row" role="radiogroup" aria-label="ขอบเขตการคัดลอก">
+                      <label className="part4-radio-pill">
+                        <input
+                          type="radio"
+                          name="part4CopyScope"
+                          value="all"
+                          checked={copyScope === 'all'}
+                          onChange={() => setCopyScope('all')}
+                        />
+                        <span>คัดลอกทั้งหมด</span>
+                      </label>
+                      <label className="part4-radio-pill">
+                        <input
+                          type="radio"
+                          name="part4CopyScope"
+                          value="selected"
+                          checked={copyScope === 'selected'}
+                          onChange={() => setCopyScope('selected')}
+                        />
+                        <span>เลือกบางวิชา</span>
+                      </label>
+                    </div>
+
+                    {copyScope === 'selected' && (
+                      <div className="part4-subject-checks" aria-label="เลือกรายวิชาที่จะคัดลอก">
+                        {sourceCourses.length === 0 ? (
+                          <div className="part4-muted-hint">
+                            แผน {sourcePlanId} ยังไม่มีรายวิชาให้เลือก
+                          </div>
+                        ) : (
+                          sourceCourses.map((course) => (
+                            <label key={course.subjectId} className="part4-check-item">
+                              <input
+                                type="checkbox"
+                                checked={selectedSubjectIds.includes(course.subjectId)}
+                                onChange={() => handleToggleSubject(course.subjectId)}
+                              />
+                              <span>
+                                {course.code} (Sec {course.sec}) · {course.nameTh}
+                              </span>
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    <div className="part4-copy-footer">
+                      <select
+                        className="part4-select"
+                        value={copyMode}
+                        onChange={(e) => setCopyMode(e.target.value)}
+                        aria-label="วิธีคัดลอกลงแผนปลายทาง"
+                      >
+                        <option value="replace">แทนที่วิชาในแผนปลายทาง</option>
+                        <option value="merge">เพิ่มรวมกับวิชาเดิม</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="part4-btn-sm is-primary"
+                        disabled={copyDisabled}
+                        onClick={handleExecuteCopy}
+                      >
+                        {copyScope === 'selected'
+                          ? `คัดลอก ${selectedSubjectIds.length} วิชา`
+                          : 'คัดลอกเลย'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'diff' && (
+            <div className="part4-tab-body">
+              <div className="part4-field-row">
+                <div className="part4-field">
+                  <label className="part4-field-label" htmlFor="part4DiffBase">
+                    แผนตั้งต้น
+                  </label>
+                  <select
+                    id="part4DiffBase"
+                    className="part4-select"
+                    value={diffBaseId}
+                    onChange={(e) => setDiffBaseId(e.target.value)}
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        แผน {id} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="part4-field">
+                  <label className="part4-field-label" htmlFor="part4DiffTarget">
+                    แผนที่นำมาเทียบ
+                  </label>
+                  <select
+                    id="part4DiffTarget"
+                    className="part4-select"
+                    value={diffTargetId}
+                    onChange={(e) => setDiffTargetId(e.target.value)}
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        แผน {id} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {diffResult.isSamePlan ? (
+                <div className="part4-diff-banner is-neutral">
+                  กรุณาเลือก 2 แผนที่แตกต่างกันเพื่อเปรียบเทียบ
+                </div>
+              ) : !diffResult.hasDifferences ? (
+                <div className="part4-diff-banner is-equal">
+                  ทั้งสองแผนมีรายวิชาและ Section เหมือนกันทุกประการ
+                </div>
+              ) : (
+                <>
+                  <div className="part4-diff-banner">
+                    แผน {diffTargetId} มีวิชาต่างจากแผน {diffBaseId} ทั้งหมด{' '}
+                    <strong>{diffChangedCount} วิชา</strong> (
+                    {formatCreditDeltaPhrase(diffResult.creditDelta)})
+                  </div>
+
+                  <div className="part4-diff-groups">
+                    {diffResult.added.length > 0 && (
+                      <div className="part4-diff-group is-added">
+                        <div className="part4-diff-group-title">
+                          เพิ่มเข้ามาในแผน {diffTargetId} ({diffResult.added.length} วิชา)
+                        </div>
+                        {diffResult.added.map((course) => (
+                          <div key={course.subjectId} className="part4-diff-item">
+                            <span className="part4-diff-code">{course.code}</span>
+                            <span>
+                              Sec {course.sec} · {course.nameTh} ({course.creditNum} นก. ·{' '}
+                              {formatSlotHint(course)})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {diffResult.removed.length > 0 && (
+                      <div className="part4-diff-group is-removed">
+                        <div className="part4-diff-group-title">
+                          เอาออกจากแผน {diffBaseId} ({diffResult.removed.length} วิชา)
+                        </div>
+                        {diffResult.removed.map((course) => (
+                          <div key={course.subjectId} className="part4-diff-item">
+                            <span className="part4-diff-code">{course.code}</span>
+                            <span>
+                              Sec {course.sec} · {course.nameTh} ({course.creditNum} นก. ·{' '}
+                              {formatSlotHint(course)})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {diffResult.changedSection.length > 0 && (
+                      <div className="part4-diff-group is-changed">
+                        <div className="part4-diff-group-title">
+                          เปลี่ยน Section ({diffResult.changedSection.length} วิชา)
+                        </div>
+                        {diffResult.changedSection.map((item) => (
+                          <div key={item.subjectId} className="part4-diff-item">
+                            <span className="part4-diff-code">{item.code}</span>
+                            <span>
+                              Sec {item.fromSec} เปลี่ยนเป็น Sec {item.toSec} · {item.nameTh}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {diffResult.unchanged.length > 0 && (
+                    <div className="part4-muted-hint">
+                      และมีรายวิชาที่เหมือนกันทั้งสองแผน {diffResult.unchanged.length} วิชา
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'json' && (
+            <div className="part4-tab-body">
+              <div className="part4-json-card">
+                <div className="part4-section-label">ส่งออกแผนเป็นไฟล์ JSON</div>
+                <div className="part4-json-export-row">
+                  <select
+                    className="part4-select"
+                    value={exportPlanId}
+                    onChange={(e) => setExportPlanId(e.target.value)}
+                    aria-label="เลือกแผนสำหรับส่งออก JSON"
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        แผน {id} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="part4-btn-sm is-primary"
+                    onClick={handleExportJson}
+                  >
+                    ดาวน์โหลด .json
+                  </button>
+                </div>
+              </div>
+
+              <div className="part4-json-card">
+                <div className="part4-section-label">นำเข้าแผนจากไฟล์ JSON</div>
+                <div className="part4-json-grid">
+                  <select
+                    className="part4-select"
+                    value={importTargetId}
+                    onChange={(e) => setImportTargetId(e.target.value)}
+                    aria-label="เลือกแผนปลายทางสำหรับนำเข้า JSON"
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        ลงแผน {id} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="part4-select"
+                    value={importMode}
+                    onChange={(e) => setImportMode(e.target.value)}
+                    aria-label="วิธีนำเข้าข้อมูล JSON"
+                  >
+                    <option value="replace">แทนที่วิชาในแผน</option>
+                    <option value="merge">เพิ่มรวมกับวิชาเดิม</option>
+                  </select>
+                </div>
+
+                <label className="part4-check-item">
+                  <input
+                    type="checkbox"
+                    checked={applyImportedName}
+                    onChange={(e) => setApplyImportedName(e.target.checked)}
+                  />
+                  <span>ใช้ชื่อแผนจากไฟล์ JSON (ถ้ามี)</span>
+                </label>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="part4-file-hidden"
+                  onChange={handleImportFileChange}
+                  aria-label="เลือกไฟล์แผน JSON"
+                />
+                <button
+                  type="button"
+                  className="part4-btn-sm is-primary is-full"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  เลือกไฟล์ .json เพื่อนำเข้า
+                </button>
+              </div>
+            </div>
+          )}
+
+          {feedback && <div className="part4-status-note">{feedback}</div>}
+          {actionError && <div className="part4-error-note">{actionError}</div>}
+          {storageError && (
+            <div className="part4-error-note">บันทึก localStorage ไม่สำเร็จ: {storageError}</div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
