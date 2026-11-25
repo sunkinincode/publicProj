@@ -9,16 +9,6 @@ const TAB_TITLES = {
   json: 'สำรองและกู้คืนไฟล์ JSON',
 };
 
-function formatCreditDeltaPhrase(creditDelta) {
-  if (creditDelta > 0) {
-    return `หน่วยกิตเพิ่ม +${creditDelta} นก.`;
-  }
-  if (creditDelta < 0) {
-    return `หน่วยกิตลด ${creditDelta} นก.`;
-  }
-  return 'หน่วยกิตเท่าเดิม';
-}
-
 function formatSlotHint(course) {
   const slots = course?.section?.slots;
   if (!Array.isArray(slots) || slots.length === 0) {
@@ -54,6 +44,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   // Tab 1: Plan cards + collapsible cross-plan copy
   const [editingPlanId, setEditingPlanId] = useState(null);
   const [draftName, setDraftName] = useState('');
+  const [confirmResetPlanId, setConfirmResetPlanId] = useState(null);
   const [isCopyOpen, setIsCopyOpen] = useState(false);
   const [sourcePlanId, setSourcePlanId] = useState(activePlanId);
   const [targetPlanId, setTargetPlanId] = useState(activePlanId === 'A' ? 'B' : 'A');
@@ -64,6 +55,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   // Tab 2: Plan Diff
   const [diffBaseId, setDiffBaseId] = useState('A');
   const [diffTargetId, setDiffTargetId] = useState('B');
+  const [hideUnchanged, setHideUnchanged] = useState(false);
 
   // Tab 3: Backup & Restore JSON
   const [exportPlanId, setExportPlanId] = useState(activePlanId);
@@ -96,8 +88,56 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     [plans, diffBaseId, diffTargetId]
   );
 
-  const diffChangedCount =
-    diffResult.added.length + diffResult.removed.length + diffResult.changedSection.length;
+  const diffRows = useMemo(() => {
+    const leftCourses = plans[diffBaseId]?.courses || [];
+    const rightCourses = plans[diffTargetId]?.courses || [];
+    const leftMap = new Map(leftCourses.map((c) => [c.subjectId, c]));
+    const rightMap = new Map(rightCourses.map((c) => [c.subjectId, c]));
+
+    const allSubjects = new Map();
+    for (const c of leftCourses) {
+      allSubjects.set(c.subjectId, c);
+    }
+    for (const c of rightCourses) {
+      if (!allSubjects.has(c.subjectId)) {
+        allSubjects.set(c.subjectId, c);
+      }
+    }
+
+    return Array.from(allSubjects.values())
+      .sort((a, b) => {
+        const codeA = String(a?.code ?? '');
+        const codeB = String(b?.code ?? '');
+        if (codeA !== codeB) {
+          return codeA.localeCompare(codeB);
+        }
+        return String(a?.subjectId ?? '').localeCompare(String(b?.subjectId ?? ''));
+      })
+      .map((sample) => {
+        const leftCourse = leftMap.get(sample.subjectId) || null;
+        const rightCourse = rightMap.get(sample.subjectId) || null;
+        let status = 'same';
+        if (leftCourse && !rightCourse) {
+          status = 'only-left';
+        } else if (!leftCourse && rightCourse) {
+          status = 'only-right';
+        } else if (leftCourse && rightCourse && leftCourse.sec !== rightCourse.sec) {
+          status = 'changed-sec';
+        }
+
+        return {
+          subjectId: sample.subjectId,
+          leftCourse,
+          rightCourse,
+          status,
+        };
+      });
+  }, [plans, diffBaseId, diffTargetId]);
+
+  const visibleDiffRows = useMemo(
+    () => (hideUnchanged ? diffRows.filter((row) => row.status !== 'same') : diffRows),
+    [diffRows, hideUnchanged]
+  );
 
   function clearMessages() {
     setFeedback('');
@@ -106,12 +146,14 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
 
   function handleSelectTab(nextTab) {
     setActiveTab(nextTab);
+    setConfirmResetPlanId(null);
     clearMessages();
   }
 
   function handleStartRename(plan) {
     setEditingPlanId(plan.id);
     setDraftName(plan.name);
+    setConfirmResetPlanId(null);
     clearMessages();
   }
 
@@ -250,7 +292,11 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
       </button>
 
       {isOpen && (
-        <div className="part4-popover" role="dialog" aria-label={TAB_TITLES[activeTab]}>
+        <div
+          className={`part4-popover${activeTab === 'diff' ? ' is-wide' : ''}`}
+          role="dialog"
+          aria-label={TAB_TITLES[activeTab]}
+        >
           <div className="part4-popover-header">
             <h3 className="part4-popover-title">{TAB_TITLES[activeTab]}</h3>
             <button
@@ -302,9 +348,16 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                     className={`part4-plan-row${plan.isActive ? ' is-active' : ''}`}
                   >
                     <div className="part4-plan-row-top">
-                      <span className="part4-plan-row-title">{plan.name}</span>
+                      <div className="part4-plan-row-title-group">
+                        <span className="part4-plan-slot-badge">แผน {plan.id}</span>
+                        <span className="part4-plan-row-title">{plan.name}</span>
+                      </div>
                       <span className="part4-plan-row-meta">
-                        {plan.stats.courseCount} วิชา · {plan.stats.totalCredits} นก.
+                        <span>{plan.stats.courseCount} วิชา</span>
+                        <span className="part4-meta-dot" aria-hidden="true">
+                          ·
+                        </span>
+                        <span>{plan.stats.totalCredits} นก.</span>
                       </span>
                     </div>
 
@@ -338,7 +391,10 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                           type="button"
                           className={`part4-btn-xs${plan.isActive ? ' is-primary' : ''}`}
                           disabled={plan.isActive}
-                          onClick={() => switchPlan(plan.id)}
+                          onClick={() => {
+                            setConfirmResetPlanId(null);
+                            switchPlan(plan.id);
+                          }}
                         >
                           {plan.isActive ? 'กำลังใช้งาน' : 'ใช้งาน'}
                         </button>
@@ -349,18 +405,56 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                         >
                           เปลี่ยนชื่อ
                         </button>
-                        <button
-                          type="button"
-                          className="part4-btn-xs is-danger"
-                          disabled={plan.stats.courseCount === 0}
-                          onClick={() => {
-                            resetPlan(plan.id);
-                            setActionError('');
-                            setFeedback(`ล้างรายวิชาในแผน ${plan.id} แล้ว`);
-                          }}
-                        >
-                          ล้างวิชา
-                        </button>
+
+                        {confirmResetPlanId === plan.id ? (
+                          <div className="part4-confirm-group">
+                            <button
+                              type="button"
+                              className="part4-btn-xs is-danger-confirm"
+                              onClick={() => {
+                                resetPlan(plan.id);
+                                setConfirmResetPlanId(null);
+                                setActionError('');
+                                setFeedback(`ล้างรายวิชาในแผน ${plan.id} แล้ว`);
+                              }}
+                            >
+                              ยืนยันล้าง
+                            </button>
+                            <button
+                              type="button"
+                              className="part4-btn-xs"
+                              onClick={() => setConfirmResetPlanId(null)}
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="part4-btn-xs is-danger"
+                            disabled={plan.stats.courseCount === 0}
+                            onClick={() => {
+                              setConfirmResetPlanId(plan.id);
+                              clearMessages();
+                            }}
+                          >
+                            <svg
+                              className="part4-trash-icon"
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M2.5 4.5h11" />
+                              <path d="M6 2.5h4" />
+                              <path d="M4 4.5l.6 8.2a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.2" />
+                            </svg>
+                            <span>ล้างวิชา</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -377,7 +471,10 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                     clearMessages();
                   }}
                 >
-                  <span>{isCopyOpen ? '− ซ่อนตัวเลือกคัดลอกข้ามแผน' : '+ คัดลอกวิชาข้ามแผน'}</span>
+                  <span>คัดลอกรายวิชาข้ามแผน</span>
+                  <span className="part4-collapse-chevron" aria-hidden="true">
+                    {isCopyOpen ? '▴' : '▾'}
+                  </span>
                 </button>
 
                 {isCopyOpen && (
@@ -497,119 +594,136 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
 
           {activeTab === 'diff' && (
             <div className="part4-tab-body">
-              <div className="part4-field-row">
-                <div className="part4-field">
-                  <label className="part4-field-label" htmlFor="part4DiffBase">
-                    แผนตั้งต้น
-                  </label>
+              <div className="part4-diff-toolbar">
+                <button
+                  type="button"
+                  className={`part4-diff-toggle${hideUnchanged ? ' is-active' : ''}`}
+                  aria-pressed={hideUnchanged}
+                  onClick={() => setHideUnchanged((prev) => !prev)}
+                >
+                  {hideUnchanged
+                    ? `แสดงวิชาที่เหมือนกัน (${diffResult.unchanged.length})`
+                    : `ซ่อนวิชาที่เหมือนกัน (${diffResult.unchanged.length})`}
+                </button>
+              </div>
+
+              <div className="part4-diff-headers">
+                <div className="part4-diff-col-header">
                   <select
-                    id="part4DiffBase"
                     className="part4-select"
                     value={diffBaseId}
                     onChange={(e) => setDiffBaseId(e.target.value)}
+                    aria-label="เลือกแผนฝั่งซ้าย"
                   >
                     {planIds.map((id) => (
                       <option key={id} value={id}>
-                        แผน {id} ({plans[id].courses.length} วิชา)
+                        แผน {id}
                       </option>
                     ))}
                   </select>
+                  <span className="part4-diff-col-meta">
+                    {diffResult.basePlan.stats.courseCount} วิชา ·{' '}
+                    {diffResult.basePlan.stats.totalCredits} นก.
+                  </span>
                 </div>
 
-                <div className="part4-field">
-                  <label className="part4-field-label" htmlFor="part4DiffTarget">
-                    แผนที่นำมาเทียบ
-                  </label>
+                <div className="part4-diff-col-header">
                   <select
-                    id="part4DiffTarget"
                     className="part4-select"
                     value={diffTargetId}
                     onChange={(e) => setDiffTargetId(e.target.value)}
+                    aria-label="เลือกแผนฝั่งขวา"
                   >
                     {planIds.map((id) => (
                       <option key={id} value={id}>
-                        แผน {id} ({plans[id].courses.length} วิชา)
+                        แผน {id}
                       </option>
                     ))}
                   </select>
+                  <span className="part4-diff-col-meta">
+                    {diffResult.targetPlan.stats.courseCount} วิชา ·{' '}
+                    {diffResult.targetPlan.stats.totalCredits} นก.
+                  </span>
                 </div>
               </div>
 
-              {diffResult.isSamePlan ? (
-                <div className="part4-diff-banner is-neutral">
-                  กรุณาเลือก 2 แผนที่แตกต่างกันเพื่อเปรียบเทียบ
-                </div>
-              ) : !diffResult.hasDifferences ? (
-                <div className="part4-diff-banner is-equal">
-                  ทั้งสองแผนมีรายวิชาและ Section เหมือนกันทุกประการ
-                </div>
-              ) : (
-                <>
-                  <div className="part4-diff-banner">
-                    แผน {diffTargetId} มีวิชาต่างจากแผน {diffBaseId} ทั้งหมด{' '}
-                    <strong>{diffChangedCount} วิชา</strong> (
-                    {formatCreditDeltaPhrase(diffResult.creditDelta)})
-                  </div>
-
-                  <div className="part4-diff-groups">
-                    {diffResult.added.length > 0 && (
-                      <div className="part4-diff-group is-added">
-                        <div className="part4-diff-group-title">
-                          เพิ่มเข้ามาในแผน {diffTargetId} ({diffResult.added.length} วิชา)
-                        </div>
-                        {diffResult.added.map((course) => (
-                          <div key={course.subjectId} className="part4-diff-item">
-                            <span className="part4-diff-code">{course.code}</span>
-                            <span>
-                              Sec {course.sec} · {course.nameTh} ({course.creditNum} นก. ·{' '}
-                              {formatSlotHint(course)})
+              <div className="part4-diff-scroll">
+                {diffRows.length === 0 ? (
+                  <div className="part4-diff-empty">ทั้งสองแผนยังไม่มีรายวิชา</div>
+                ) : visibleDiffRows.length === 0 ? (
+                  <div className="part4-diff-empty">ไม่มีจุดต่าง — ทั้งสองแผนเหมือนกันทุกวิชา</div>
+                ) : (
+                  visibleDiffRows.map((row) => (
+                    <div key={row.subjectId} className="part4-diff-pair-row">
+                      {row.leftCourse ? (
+                        <div
+                          className={`part4-diff-card ${
+                            row.status === 'only-left'
+                              ? 'is-only-left'
+                              : row.status === 'changed-sec'
+                                ? 'is-changed-sec'
+                                : 'is-same'
+                          }`}
+                        >
+                          <div className="part4-diff-card-top">
+                            <span className="part4-diff-code">{row.leftCourse.code}</span>
+                            <span
+                              className={`part4-diff-sec-pill${
+                                row.status === 'changed-sec' ? ' is-highlight' : ''
+                              }`}
+                            >
+                              {row.status === 'changed-sec'
+                                ? `Sec ${row.leftCourse.sec} vs Sec ${row.rightCourse.sec}`
+                                : `Sec ${row.leftCourse.sec}`}
                             </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {diffResult.removed.length > 0 && (
-                      <div className="part4-diff-group is-removed">
-                        <div className="part4-diff-group-title">
-                          เอาออกจากแผน {diffBaseId} ({diffResult.removed.length} วิชา)
+                          <div className="part4-diff-card-name">{row.leftCourse.nameTh}</div>
+                          <div className="part4-diff-card-meta">
+                            {row.leftCourse.creditNum} นก. · {formatSlotHint(row.leftCourse)}
+                          </div>
                         </div>
-                        {diffResult.removed.map((course) => (
-                          <div key={course.subjectId} className="part4-diff-item">
-                            <span className="part4-diff-code">{course.code}</span>
-                            <span>
-                              Sec {course.sec} · {course.nameTh} ({course.creditNum} นก. ·{' '}
-                              {formatSlotHint(course)})
+                      ) : (
+                        <div className="part4-diff-placeholder" aria-hidden="true">
+                          —
+                        </div>
+                      )}
+
+                      {row.rightCourse ? (
+                        <div
+                          className={`part4-diff-card ${
+                            row.status === 'only-right'
+                              ? 'is-only-right'
+                              : row.status === 'changed-sec'
+                                ? 'is-changed-sec'
+                                : 'is-same'
+                          }`}
+                        >
+                          <div className="part4-diff-card-top">
+                            <span className="part4-diff-code">{row.rightCourse.code}</span>
+                            <span
+                              className={`part4-diff-sec-pill${
+                                row.status === 'changed-sec' ? ' is-highlight' : ''
+                              }`}
+                            >
+                              {row.status === 'changed-sec'
+                                ? `Sec ${row.rightCourse.sec} vs Sec ${row.leftCourse.sec}`
+                                : `Sec ${row.rightCourse.sec}`}
                             </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {diffResult.changedSection.length > 0 && (
-                      <div className="part4-diff-group is-changed">
-                        <div className="part4-diff-group-title">
-                          เปลี่ยน Section ({diffResult.changedSection.length} วิชา)
-                        </div>
-                        {diffResult.changedSection.map((item) => (
-                          <div key={item.subjectId} className="part4-diff-item">
-                            <span className="part4-diff-code">{item.code}</span>
-                            <span>
-                              Sec {item.fromSec} เปลี่ยนเป็น Sec {item.toSec} · {item.nameTh}
-                            </span>
+                          <div className="part4-diff-card-name">{row.rightCourse.nameTh}</div>
+                          <div className="part4-diff-card-meta">
+                            {row.rightCourse.creditNum} นก. · {formatSlotHint(row.rightCourse)}
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {diffResult.unchanged.length > 0 && (
-                    <div className="part4-muted-hint">
-                      และมีรายวิชาที่เหมือนกันทั้งสองแผน {diffResult.unchanged.length} วิชา
+                        </div>
+                      ) : (
+                        <div className="part4-diff-placeholder" aria-hidden="true">
+                          —
+                        </div>
+                      )}
                     </div>
-                  )}
-                </>
-              )}
+                  ))
+                )}
+              </div>
             </div>
           )}
 
