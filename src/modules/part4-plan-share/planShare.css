@@ -769,38 +769,41 @@
   background: var(--bg-surface);
 }
 
-.part4-share-host-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.part4-segment-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  border-bottom: 1px solid var(--border-light);
+  padding: 0 2px;
 }
 
-.part4-share-host-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 8px;
-  border: 1px solid var(--border-light);
-  border-radius: 7px;
-  background: var(--bg-surface);
-  color: var(--ink-secondary);
+.part4-segment-btn {
+  position: relative;
+  height: 30px;
+  padding: 0 8px 4px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--ink-muted);
   font-family: var(--font-sans);
-  font-size: 0.71rem;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
-.part4-share-host-toggle:hover,
-.part4-share-host-toggle.is-open {
-  border-color: var(--accent);
+.part4-segment-btn:hover {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+.part4-segment-btn.is-active {
   color: var(--accent);
-}
-
-.part4-json-backup-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  border-bottom-color: var(--accent);
+  background: transparent;
 }
 
 .part4-share-base-row {

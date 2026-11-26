@@ -13,7 +13,7 @@ import './planShare.css';
 const TAB_TITLES = {
   manage: 'จัดการแผนสำรอง A/B/C',
   diff: 'เปรียบเทียบความต่างระหว่างแผน',
-  json: 'สำรองไฟล์และแชร์แผนการเรียน',
+  json: 'สำรองไฟล์และแชร์แผน',
 };
 
 function formatSlotHint(course) {
@@ -65,10 +65,9 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   const [hideUnchanged, setHideUnchanged] = useState(false);
 
   // Tab 3: Backup, Restore JSON & Share Link / QR Code
+  const [backupSubTab, setBackupSubTab] = useState('share'); // 'share' | 'json'
   const [sharePlanId, setSharePlanId] = useState(activePlanId);
   const [shareBaseUrl, setShareBaseUrl] = useState(() => getDefaultShareBaseUrl());
-  const [isShareHostOpen, setIsShareHostOpen] = useState(false);
-  const [isJsonBackupOpen, setIsJsonBackupOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef(null);
   const [exportPlanId, setExportPlanId] = useState(activePlanId);
@@ -868,240 +867,236 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
 
           {activeTab === 'json' && (
             <div className="part4-tab-body">
-              <div className="part4-json-card">
-                <div className="part4-share-header">
-                  <div className="part4-section-label">แชร์แผนให้เพื่อน (ลิงก์ &amp; QR Code)</div>
-                  <select
-                    className="part4-select part4-share-plan-select"
-                    value={sharePlanId}
-                    onChange={(e) => {
-                      setSharePlanId(e.target.value);
-                      setCopiedLink(false);
-                    }}
-                    aria-label="เลือกแผนสำหรับแชร์ลิงก์และ QR Code"
-                  >
-                    {planIds.map((id) => (
-                      <option key={id} value={id}>
-                        แผน {id} ({plans[id].courses.length} วิชา)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {(plans[sharePlanId]?.courses?.length ?? 0) === 0 ? (
-                  <div className="part4-share-empty">
-                    <span>แผนนี้ยังไม่มีรายวิชา กรุณาเลือกวิชาอย่างน้อย 1 วิชาก่อนแชร์</span>
-                    <button type="button" className="part4-btn-sm" disabled>
-                      คัดลอกลิงก์
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {!shareResult.ok ? (
-                      <div className="part4-share-empty">
-                        <span>{shareResult.error}</span>
-                        <button type="button" className="part4-btn-sm" disabled>
-                          คัดลอกลิงก์
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="part4-share-url-row">
-                          <input
-                            type="text"
-                            className="part4-input part4-share-url-input"
-                            value={shareResult.url}
-                            readOnly
-                            onFocus={(e) => e.target.select()}
-                            aria-label="ลิงก์แชร์แผนตารางเรียน"
-                          />
-                          <button
-                            type="button"
-                            className={`part4-btn-sm${copiedLink ? ' is-copied' : ' is-primary'}`}
-                            onClick={handleCopyShareLink}
-                          >
-                            {copiedLink ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
-                          </button>
-                        </div>
-
-                        {qrResult?.ok ? (
-                          <div className="part4-qr-box">
-                            <div className="part4-qr-frame">
-                              <svg
-                                className="part4-qr-svg"
-                                viewBox={`0 0 ${qrResult.viewBoxSize} ${qrResult.viewBoxSize}`}
-                                role="img"
-                                aria-label={`QR Code สำหรับแชร์แผน ${sharePlanId}`}
-                              >
-                                <rect
-                                  width={qrResult.viewBoxSize}
-                                  height={qrResult.viewBoxSize}
-                                  fill="#ffffff"
-                                />
-                                <path d={qrResult.pathD} fill="#0f172a" />
-                              </svg>
-                            </div>
-                            <div className="part4-qr-caption">
-                              <strong>สแกน QR Code หรือส่งลิงก์ให้เพื่อน</strong>
-                              <span>เปิดลิงก์แล้วสามารถเลือกบันทึกลงแผน A / B / C ได้ทันที</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="part4-muted-hint">{qrResult?.error}</div>
-                        )}
-                      </>
-                    )}
-
-                    <div className="part4-share-host-wrap">
-                      <button
-                        type="button"
-                        className={`part4-share-host-toggle${isShareHostOpen ? ' is-open' : ''}`}
-                        aria-expanded={isShareHostOpen || !shareResult.ok}
-                        onClick={() => setIsShareHostOpen((prev) => !prev)}
-                      >
-                        <span>ตั้งค่า Host / IP สำหรับสแกน QR</span>
-                        <span className="part4-collapse-chevron" aria-hidden="true">
-                          {isShareHostOpen || !shareResult.ok ? '▴' : '▾'}
-                        </span>
-                      </button>
-
-                      {(isShareHostOpen || !shareResult.ok) && (
-                        <div className="part4-share-base-box">
-                          <label className="part4-field-label" htmlFor="part4ShareBaseUrl">
-                            Host / Base URL สำหรับแชร์
-                          </label>
-                          <div className="part4-share-base-row">
-                            <input
-                              id="part4ShareBaseUrl"
-                              type="text"
-                              className="part4-input part4-share-url-input"
-                              value={shareBaseUrl}
-                              onChange={(e) => {
-                                setShareBaseUrl(e.target.value);
-                                setCopiedLink(false);
-                              }}
-                              placeholder="http://192.168.1.10:5173/"
-                            />
-                            <button
-                              type="button"
-                              className="part4-btn-xs"
-                              disabled={shareBaseUrl === defaultShareBaseUrl}
-                              onClick={() => {
-                                setShareBaseUrl(defaultShareBaseUrl);
-                                setCopiedLink(false);
-                              }}
-                            >
-                              คืนค่าเดิม
-                            </button>
-                          </div>
-                          <div className="part4-muted-hint">
-                            หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
-                            เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173/</code>)
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="part4-collapse-wrap">
+              <div className="part4-segment-bar" role="tablist" aria-label="โหมดแชร์และสำรองไฟล์">
                 <button
                   type="button"
-                  className={`part4-collapse-toggle${isJsonBackupOpen ? ' is-open' : ''}`}
-                  aria-expanded={isJsonBackupOpen}
+                  role="tab"
+                  aria-selected={backupSubTab === 'share'}
+                  className={`part4-segment-btn${backupSubTab === 'share' ? ' is-active' : ''}`}
                   onClick={() => {
-                    setIsJsonBackupOpen((prev) => !prev);
+                    setBackupSubTab('share');
                     clearMessages();
                   }}
                 >
-                  <span>สำรองข้อมูลไฟล์ .json ขั้นสูง (ส่งออก / นำเข้า)</span>
-                  <span className="part4-collapse-chevron" aria-hidden="true">
-                    {isJsonBackupOpen ? '▴' : '▾'}
-                  </span>
+                  แชร์ลิงก์ &amp; QR
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={backupSubTab === 'json'}
+                  className={`part4-segment-btn${backupSubTab === 'json' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setBackupSubTab('json');
+                    clearMessages();
+                  }}
+                >
+                  สำรองไฟล์ JSON
+                </button>
+              </div>
 
-                {isJsonBackupOpen && (
-                  <div className="part4-json-backup-panel">
-                    <div className="part4-json-card">
-                      <div className="part4-section-label">ส่งออกแผนเป็นไฟล์ JSON</div>
-                      <div className="part4-json-export-row">
-                        <select
-                          className="part4-select"
-                          value={exportPlanId}
-                          onChange={(e) => setExportPlanId(e.target.value)}
-                          aria-label="เลือกแผนสำหรับส่งออก JSON"
-                        >
-                          {planIds.map((id) => (
-                            <option key={id} value={id}>
-                              แผน {id} ({plans[id].courses.length} วิชา)
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="part4-btn-sm is-primary"
-                          onClick={handleExportJson}
-                        >
-                          ดาวน์โหลด .json
-                        </button>
-                      </div>
+              {backupSubTab === 'share' && (
+                <div className="part4-json-card">
+                  <div className="part4-share-header">
+                    <div className="part4-section-label">แชร์แผนให้เพื่อน (ลิงก์ &amp; QR Code)</div>
+                    <select
+                      className="part4-select part4-share-plan-select"
+                      value={sharePlanId}
+                      onChange={(e) => {
+                        setSharePlanId(e.target.value);
+                        setCopiedLink(false);
+                      }}
+                      aria-label="เลือกแผนสำหรับแชร์ลิงก์และ QR Code"
+                    >
+                      {planIds.map((id) => (
+                        <option key={id} value={id}>
+                          แผน {id} ({plans[id].courses.length} วิชา)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(plans[sharePlanId]?.courses?.length ?? 0) === 0 ? (
+                    <div className="part4-share-empty">
+                      <span>แผนนี้ยังไม่มีรายวิชา กรุณาเลือกวิชาอย่างน้อย 1 วิชาก่อนแชร์</span>
+                      <button type="button" className="part4-btn-sm" disabled>
+                        คัดลอกลิงก์
+                      </button>
                     </div>
+                  ) : (
+                    <>
+                      {!shareResult.ok ? (
+                        <div className="part4-share-empty">
+                          <span>{shareResult.error}</span>
+                          <button type="button" className="part4-btn-sm" disabled>
+                            คัดลอกลิงก์
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="part4-share-url-row">
+                            <input
+                              type="text"
+                              className="part4-input part4-share-url-input"
+                              value={shareResult.url}
+                              readOnly
+                              onFocus={(e) => e.target.select()}
+                              aria-label="ลิงก์แชร์แผนตารางเรียน"
+                            />
+                            <button
+                              type="button"
+                              className={`part4-btn-sm${copiedLink ? ' is-copied' : ' is-primary'}`}
+                              onClick={handleCopyShareLink}
+                            >
+                              {copiedLink ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
+                            </button>
+                          </div>
 
-                    <div className="part4-json-card">
-                      <div className="part4-section-label">นำเข้าแผนจากไฟล์ JSON</div>
-                      <div className="part4-json-grid">
-                        <select
-                          className="part4-select"
-                          value={importTargetId}
-                          onChange={(e) => setImportTargetId(e.target.value)}
-                          aria-label="เลือกแผนปลายทางสำหรับนำเข้า JSON"
-                        >
-                          {planIds.map((id) => (
-                            <option key={id} value={id}>
-                              ลงแผน {id} ({plans[id].courses.length} วิชา)
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          className="part4-select"
-                          value={importMode}
-                          onChange={(e) => setImportMode(e.target.value)}
-                          aria-label="วิธีนำเข้าข้อมูล JSON"
-                        >
-                          <option value="replace">แทนที่วิชาในแผน</option>
-                          <option value="merge">เพิ่มรวมกับวิชาเดิม</option>
-                        </select>
+                          {qrResult?.ok ? (
+                            <div className="part4-qr-box">
+                              <div className="part4-qr-frame">
+                                <svg
+                                  className="part4-qr-svg"
+                                  viewBox={`0 0 ${qrResult.viewBoxSize} ${qrResult.viewBoxSize}`}
+                                  role="img"
+                                  aria-label={`QR Code สำหรับแชร์แผน ${sharePlanId}`}
+                                >
+                                  <rect
+                                    width={qrResult.viewBoxSize}
+                                    height={qrResult.viewBoxSize}
+                                    fill="#ffffff"
+                                  />
+                                  <path d={qrResult.pathD} fill="#0f172a" />
+                                </svg>
+                              </div>
+                              <div className="part4-qr-caption">
+                                <strong>สแกน QR Code หรือส่งลิงก์ให้เพื่อน</strong>
+                                <span>เปิดลิงก์แล้วสามารถเลือกบันทึกลงแผน A / B / C ได้ทันที</span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="part4-muted-hint">{qrResult?.error}</div>
+                          )}
+                        </>
+                      )}
+
+                      <div className="part4-share-base-box">
+                        <label className="part4-field-label" htmlFor="part4ShareBaseUrl">
+                          Host / Base URL สำหรับแชร์
+                        </label>
+                        <div className="part4-share-base-row">
+                          <input
+                            id="part4ShareBaseUrl"
+                            type="text"
+                            className="part4-input part4-share-url-input"
+                            value={shareBaseUrl}
+                            onChange={(e) => {
+                              setShareBaseUrl(e.target.value);
+                              setCopiedLink(false);
+                            }}
+                            placeholder="http://192.168.1.10:5173/"
+                          />
+                          <button
+                            type="button"
+                            className="part4-btn-xs"
+                            disabled={shareBaseUrl === defaultShareBaseUrl}
+                            onClick={() => {
+                              setShareBaseUrl(defaultShareBaseUrl);
+                              setCopiedLink(false);
+                            }}
+                          >
+                            คืนค่าเดิม
+                          </button>
+                        </div>
+                        <div className="part4-muted-hint">
+                          หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
+                          เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173/</code>)
+                        </div>
                       </div>
+                    </>
+                  )}
+                </div>
+              )}
 
-                      <label className="part4-check-item">
-                        <input
-                          type="checkbox"
-                          checked={applyImportedName}
-                          onChange={(e) => setApplyImportedName(e.target.checked)}
-                        />
-                        <span>ใช้ชื่อแผนจากไฟล์ JSON (ถ้ามี)</span>
-                      </label>
-
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".json,application/json"
-                        className="part4-file-hidden"
-                        onChange={handleImportFileChange}
-                        aria-label="เลือกไฟล์แผน JSON"
-                      />
+              {backupSubTab === 'json' && (
+                <>
+                  <div className="part4-json-card">
+                    <div className="part4-section-label">ส่งออกแผนเป็นไฟล์ JSON</div>
+                    <div className="part4-json-export-row">
+                      <select
+                        className="part4-select"
+                        value={exportPlanId}
+                        onChange={(e) => setExportPlanId(e.target.value)}
+                        aria-label="เลือกแผนสำหรับส่งออก JSON"
+                      >
+                        {planIds.map((id) => (
+                          <option key={id} value={id}>
+                            แผน {id} ({plans[id].courses.length} วิชา)
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
-                        className="part4-btn-sm is-primary is-full"
-                        onClick={() => fileInputRef.current?.click()}
+                        className="part4-btn-sm is-primary"
+                        onClick={handleExportJson}
                       >
-                        เลือกไฟล์ .json เพื่อนำเข้า
+                        ดาวน์โหลด .json
                       </button>
                     </div>
                   </div>
-                )}
-              </div>
+
+                  <div className="part4-json-card">
+                    <div className="part4-section-label">นำเข้าแผนจากไฟล์ JSON</div>
+                    <div className="part4-json-grid">
+                      <select
+                        className="part4-select"
+                        value={importTargetId}
+                        onChange={(e) => setImportTargetId(e.target.value)}
+                        aria-label="เลือกแผนปลายทางสำหรับนำเข้า JSON"
+                      >
+                        {planIds.map((id) => (
+                          <option key={id} value={id}>
+                            ลงแผน {id} ({plans[id].courses.length} วิชา)
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="part4-select"
+                        value={importMode}
+                        onChange={(e) => setImportMode(e.target.value)}
+                        aria-label="วิธีนำเข้าข้อมูล JSON"
+                      >
+                        <option value="replace">แทนที่วิชาในแผน</option>
+                        <option value="merge">เพิ่มรวมกับวิชาเดิม</option>
+                      </select>
+                    </div>
+
+                    <label className="part4-check-item">
+                      <input
+                        type="checkbox"
+                        checked={applyImportedName}
+                        onChange={(e) => setApplyImportedName(e.target.checked)}
+                      />
+                      <span>ใช้ชื่อแผนจากไฟล์ JSON (ถ้ามี)</span>
+                    </label>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="part4-file-hidden"
+                      onChange={handleImportFileChange}
+                      aria-label="เลือกไฟล์แผน JSON"
+                    />
+                    <button
+                      type="button"
+                      className="part4-btn-sm is-primary is-full"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      เลือกไฟล์ .json เพื่อนำเข้า
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
