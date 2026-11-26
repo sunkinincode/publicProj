@@ -136,8 +136,8 @@
 }
 
 .part4-subtabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  align-items: center;
   gap: 4px;
   padding: 3px;
   border-radius: 9px;
@@ -146,14 +146,17 @@
 }
 
 .part4-subtab {
+  flex: 1 0 auto;
   height: 28px;
+  padding: 0 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.74rem;
+  font-size: 0.71rem;
   font-weight: 600;
+  text-align: center;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -759,29 +762,52 @@
 .part4-share-base-box {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background: var(--bg-surface);
 }
 
-.part4-share-base-top {
+.part4-share-host-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.part4-share-host-toggle {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-}
-
-.part4-share-reset-btn {
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--accent);
+  padding: 5px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.69rem;
+  font-size: 0.71rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-.part4-share-reset-btn:hover {
-  text-decoration: underline;
+.part4-share-host-toggle:hover,
+.part4-share-host-toggle.is-open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.part4-json-backup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.part4-share-base-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
 }
 
 .part4-btn-sm.is-copied {
