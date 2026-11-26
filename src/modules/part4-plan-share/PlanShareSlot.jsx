@@ -1,12 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { comparePlansById } from './planDiffAndJson.js';
+import {
+  clearShareParamFromUrl,
+  decodePlanFromUrl,
+  encodePlanToUrl,
+  getDefaultShareBaseUrl,
+} from './planShareUrl.js';
+import { generateQrPathData } from './qrCodeSvg.js';
 import { useMultiPlan } from './useMultiPlan.js';
 import './planShare.css';
 
 const TAB_TITLES = {
   manage: 'จัดการแผนสำรอง A/B/C',
   diff: 'เปรียบเทียบความต่างระหว่างแผน',
-  json: 'สำรองและกู้คืนไฟล์ JSON',
+  json: 'สำรองไฟล์และแชร์แผน',
 };
 
 function formatSlotHint(course) {
@@ -57,20 +64,53 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   const [diffTargetId, setDiffTargetId] = useState('B');
   const [hideUnchanged, setHideUnchanged] = useState(false);
 
-  // Tab 3: Backup & Restore JSON
+  // Tab 3: Backup, Restore JSON & Share Link / QR Code
+  const [sharePlanId, setSharePlanId] = useState(activePlanId);
+  const [shareBaseUrl, setShareBaseUrl] = useState(() => getDefaultShareBaseUrl());
+  const [copiedLink, setCopiedLink] = useState(false);
+  const copyTimerRef = useRef(null);
   const [exportPlanId, setExportPlanId] = useState(activePlanId);
   const [importTargetId, setImportTargetId] = useState(activePlanId);
   const [importMode, setImportMode] = useState('replace'); // 'replace' | 'merge'
   const [applyImportedName, setApplyImportedName] = useState(false);
   const fileInputRef = useRef(null);
 
+  // Shared Plan Receiver (from ?sharePlan=...)
+  const [incomingShare, setIncomingShare] = useState(null);
+  const [receiverTargetId, setReceiverTargetId] = useState(activePlanId);
+  const [applySharedName, setApplySharedName] = useState(true);
+  const initialActivePlanRef = useRef(activePlanId);
+
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
 
   useEffect(() => {
+    setSharePlanId(activePlanId);
     setExportPlanId(activePlanId);
     setImportTargetId(activePlanId);
+    setCopiedLink(false);
   }, [activePlanId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const decoded = decodePlanFromUrl(window.location.href);
+    if (decoded.hasShareParam) {
+      setIncomingShare(decoded);
+      setReceiverTargetId(initialActivePlanRef.current);
+      setApplySharedName(true);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (sourcePlanId === targetPlanId) {
@@ -82,6 +122,18 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
 
   const sourcePlan = plans[sourcePlanId];
   const sourceCourses = sourcePlan?.courses || [];
+
+  const defaultShareBaseUrl = useMemo(() => getDefaultShareBaseUrl(), []);
+
+  const shareResult = useMemo(
+    () => encodePlanToUrl(plans[sharePlanId], { baseUrl: shareBaseUrl }),
+    [plans, sharePlanId, shareBaseUrl]
+  );
+
+  const qrResult = useMemo(
+    () => (shareResult.ok ? generateQrPathData(shareResult.url, { margin: 3 }) : null),
+    [shareResult]
+  );
 
   const diffResult = useMemo(
     () => comparePlansById(plans, diffBaseId, diffTargetId),
@@ -255,6 +307,91 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     } catch {
       setActionError('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้');
     }
+  }
+
+  async function handleCopyShareLink() {
+    if (!shareResult.ok || !shareResult.url) {
+      return;
+    }
+
+    clearMessages();
+    let copied = false;
+    try {
+      if (navigator?.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(shareResult.url);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const tempInput = document.createElement('textarea');
+        tempInput.value = shareResult.url;
+        tempInput.setAttribute('readonly', '');
+        tempInput.style.position = 'fixed';
+        tempInput.style.opacity = '0';
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(tempInput);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (!copied) {
+      setActionError('เบราว์เซอร์ไม่อนุญาตให้คัดลอกอัตโนมัติ กรุณาคัดลอกลิงก์จากช่องด้านบน');
+      return;
+    }
+
+    setCopiedLink(true);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedLink(false);
+    }, 2000);
+  }
+
+  function handleDismissSharedPlan() {
+    clearShareParamFromUrl();
+    setIncomingShare(null);
+  }
+
+  function handleSaveSharedPlan() {
+    if (!incomingShare?.ok || !incomingShare.data) {
+      handleDismissSharedPlan();
+      return;
+    }
+
+    clearMessages();
+    const { planName, courses } = incomingShare.data;
+    const result = importPlanJson(
+      receiverTargetId,
+      {
+        format: 'psu-timetable-plan-json',
+        version: 1,
+        planName,
+        courses,
+      },
+      {
+        mode: 'replace',
+        overwriteExisting: true,
+        applyName: applySharedName,
+      }
+    );
+
+    if (!result.ok) {
+      setActionError(result.error || 'ไม่สามารถบันทึกแผนที่เพื่อนแชร์มาได้');
+      return;
+    }
+
+    switchPlan(receiverTargetId);
+    clearShareParamFromUrl();
+    setIncomingShare(null);
+    setFeedback(`บันทึกแผนที่เพื่อนแชร์ลงแผน ${receiverTargetId} (${result.courseCount} วิชา) แล้ว`);
   }
 
   const copyDisabled =
@@ -730,6 +867,128 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
           {activeTab === 'json' && (
             <div className="part4-tab-body">
               <div className="part4-json-card">
+                <div className="part4-share-header">
+                  <div className="part4-section-label">แชร์แผนให้เพื่อน (ลิงก์ &amp; QR Code)</div>
+                  <select
+                    className="part4-select part4-share-plan-select"
+                    value={sharePlanId}
+                    onChange={(e) => {
+                      setSharePlanId(e.target.value);
+                      setCopiedLink(false);
+                    }}
+                    aria-label="เลือกแผนสำหรับแชร์ลิงก์และ QR Code"
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        แผน {id} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {(plans[sharePlanId]?.courses?.length ?? 0) === 0 ? (
+                  <div className="part4-share-empty">
+                    <span>แผนนี้ยังไม่มีรายวิชา กรุณาเลือกวิชาอย่างน้อย 1 วิชาก่อนแชร์</span>
+                    <button type="button" className="part4-btn-sm" disabled>
+                      คัดลอกลิงก์
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="part4-share-base-box">
+                      <div className="part4-share-base-top">
+                        <label className="part4-field-label" htmlFor="part4ShareBaseUrl">
+                          Host / Base URL สำหรับแชร์
+                        </label>
+                        {shareBaseUrl !== defaultShareBaseUrl && (
+                          <button
+                            type="button"
+                            className="part4-share-reset-btn"
+                            onClick={() => {
+                              setShareBaseUrl(defaultShareBaseUrl);
+                              setCopiedLink(false);
+                            }}
+                          >
+                            คืนค่าเดิม
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="part4ShareBaseUrl"
+                        type="text"
+                        className="part4-input part4-share-url-input"
+                        value={shareBaseUrl}
+                        onChange={(e) => {
+                          setShareBaseUrl(e.target.value);
+                          setCopiedLink(false);
+                        }}
+                        placeholder="http://192.168.1.10:5173/"
+                      />
+                      <div className="part4-muted-hint">
+                        หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code> เป็น IP
+                        เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173/</code>)
+                      </div>
+                    </div>
+
+                    {!shareResult.ok ? (
+                      <div className="part4-share-empty">
+                        <span>{shareResult.error}</span>
+                        <button type="button" className="part4-btn-sm" disabled>
+                          คัดลอกลิงก์
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="part4-share-url-row">
+                          <input
+                            type="text"
+                            className="part4-input part4-share-url-input"
+                            value={shareResult.url}
+                            readOnly
+                            onFocus={(e) => e.target.select()}
+                            aria-label="ลิงก์แชร์แผนตารางเรียน"
+                          />
+                          <button
+                            type="button"
+                            className={`part4-btn-sm${copiedLink ? ' is-copied' : ' is-primary'}`}
+                            onClick={handleCopyShareLink}
+                          >
+                            {copiedLink ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
+                          </button>
+                        </div>
+
+                        {qrResult?.ok ? (
+                          <div className="part4-qr-box">
+                            <div className="part4-qr-frame">
+                              <svg
+                                className="part4-qr-svg"
+                                viewBox={`0 0 ${qrResult.viewBoxSize} ${qrResult.viewBoxSize}`}
+                                role="img"
+                                aria-label={`QR Code สำหรับแชร์แผน ${sharePlanId}`}
+                              >
+                                <rect
+                                  width={qrResult.viewBoxSize}
+                                  height={qrResult.viewBoxSize}
+                                  fill="#ffffff"
+                                />
+                                <path d={qrResult.pathD} fill="#0f172a" />
+                              </svg>
+                            </div>
+                            <div className="part4-qr-caption">
+                              <strong>สแกน QR Code หรือส่งลิงก์ให้เพื่อน</strong>
+                              <span>เปิดลิงก์แล้วสามารถเลือกบันทึกลงแผน A / B / C ได้ทันที</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="part4-muted-hint">{qrResult?.error}</div>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="part4-json-card">
                 <div className="part4-section-label">ส่งออกแผนเป็นไฟล์ JSON</div>
                 <div className="part4-json-export-row">
                   <select
@@ -813,6 +1072,137 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
           {storageError && (
             <div className="part4-error-note">บันทึก localStorage ไม่สำเร็จ: {storageError}</div>
           )}
+        </div>
+      )}
+
+      {incomingShare && (
+        <div
+          className="part4-modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              handleDismissSharedPlan();
+            }
+          }}
+        >
+          <div
+            className="part4-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="รับแผนตารางเรียนที่เพื่อนแชร์"
+          >
+            <div className="part4-popover-header">
+              <h3 className="part4-popover-title">รับแผนตารางเรียนที่เพื่อนแชร์</h3>
+              <button
+                type="button"
+                className="part4-close-btn"
+                onClick={handleDismissSharedPlan}
+                aria-label="ปิดหน้าต่างรับแผนที่แชร์"
+              >
+                ×
+              </button>
+            </div>
+
+            {!incomingShare.ok ? (
+              <>
+                <div className="part4-receiver-error">{incomingShare.error}</div>
+                <div className="part4-modal-actions">
+                  <button
+                    type="button"
+                    className="part4-btn-sm is-primary"
+                    onClick={handleDismissSharedPlan}
+                  >
+                    ปิด
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="part4-receiver-summary">
+                  <div className="part4-receiver-name">{incomingShare.data.planName}</div>
+                  <div className="part4-receiver-stats">
+                    {incomingShare.data.stats.courseCount} วิชา ·{' '}
+                    {incomingShare.data.stats.totalCredits} นก.
+                  </div>
+                </div>
+
+                {incomingShare.data.missingCourses.length > 0 && (
+                  <div className="part4-receiver-warning">
+                    <strong>
+                      พบ {incomingShare.data.missingCourses.length} รายวิชาที่ไม่ตรงกับข้อมูลในระบบ
+                      (ข้ามอัตโนมัติ):
+                    </strong>
+                    <ul>
+                      {incomingShare.data.missingCourses.map((m, idx) => (
+                        <li key={`${m.subjectKey}-${m.sec}-${idx}`}>
+                          {m.subjectKey} (Sec {m.sec}) — {m.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="part4-receiver-list" aria-label="รายวิชาที่เพื่อนแชร์มา">
+                  {incomingShare.data.courses.map((course) => (
+                    <div key={course.subjectId} className="part4-receiver-item">
+                      <div className="part4-receiver-item-top">
+                        <span className="part4-diff-code">{course.code}</span>
+                        <span className="part4-diff-sec-pill">Sec {course.sec}</span>
+                      </div>
+                      <div className="part4-receiver-item-name">{course.nameTh}</div>
+                      <div className="part4-diff-card-meta">
+                        {course.creditNum} นก. · {formatSlotHint(course)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="part4-field">
+                  <label className="part4-field-label" htmlFor="part4ReceiverTarget">
+                    เลือกแผนปลายทางที่ต้องการบันทึกทับ
+                  </label>
+                  <select
+                    id="part4ReceiverTarget"
+                    className="part4-select"
+                    value={receiverTargetId}
+                    onChange={(e) => setReceiverTargetId(e.target.value)}
+                  >
+                    {planIds.map((id) => (
+                      <option key={id} value={id}>
+                        แผน {id} — {plans[id].name} ({plans[id].courses.length} วิชา)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="part4-check-item">
+                  <input
+                    type="checkbox"
+                    checked={applySharedName}
+                    onChange={(e) => setApplySharedName(e.target.checked)}
+                  />
+                  <span>ใช้ชื่อแผนที่เพื่อนแชร์มาด้วย</span>
+                </label>
+
+                <div className="part4-modal-actions">
+                  <button
+                    type="button"
+                    className="part4-btn-sm"
+                    onClick={handleDismissSharedPlan}
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="button"
+                    className="part4-btn-sm is-primary"
+                    onClick={handleSaveSharedPlan}
+                  >
+                    บันทึกทับแผนที่เลือก
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>
