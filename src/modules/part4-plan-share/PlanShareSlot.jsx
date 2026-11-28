@@ -1,10 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { comparePlansById } from './planDiffAndJson.js';
 import {
+  comparePlansById,
+  findCommonFreeSlots,
+  parsePlanImportJson,
+} from './planDiffAndJson.js';
+import {
+  clearSavedShareBaseUrl,
   clearShareParamFromUrl,
   decodePlanFromUrl,
   encodePlanToUrl,
   getDefaultShareBaseUrl,
+  loadSavedShareBaseUrl,
+  saveShareBaseUrl,
 } from './planShareUrl.js';
 import { generateQrPathData } from './qrCodeSvg.js';
 import { useMultiPlan } from './useMultiPlan.js';
@@ -22,6 +29,122 @@ function formatSlotHint(course) {
     return 'ออนไลน์ไม่ระบุเวลา';
   }
   return course.section.dayTime || `${slots.length} คาบ`;
+}
+
+const GRID_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+
+function formatHourShort(hour) {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+function isLocalDevHost() {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const host = String(window.location?.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+function collectDayHits(courses, dayId, cellStart, cellEnd) {
+  const hits = [];
+  const seen = new Set();
+  for (const course of Array.isArray(courses) ? courses : []) {
+    const slots = Array.isArray(course?.section?.slots) ? course.section.slots : [];
+    for (const slot of slots) {
+      if (Number(slot?.day) !== dayId) {
+        continue;
+      }
+      const start = Number(slot?.start);
+      const end = Number(slot?.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+        continue;
+      }
+      if (Math.max(start, cellStart) < Math.min(end, cellEnd)) {
+        const key = `${course.subjectId}@${course.sec}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          hits.push(course);
+        }
+      }
+    }
+  }
+  return hits;
+}
+
+function buildWeeklyComparisonGrid(myPlan, friendPlan, days) {
+  if (!friendPlan || !Array.isArray(days) || days.length === 0) {
+    return null;
+  }
+
+  const myCourses = myPlan?.courses || [];
+  const friendCourses = friendPlan?.courses || [];
+
+  const rows = GRID_HOURS.map((hour) => {
+    const cellStart = hour * 60;
+    const cellEnd = (hour + 1) * 60;
+    const timeLabel = formatHourShort(hour);
+    const rangeLabel = `${timeLabel}–${formatHourShort(hour + 1)}`;
+
+    const cells = days.map((day) => {
+      const myHits = collectDayHits(myCourses, day.dayId, cellStart, cellEnd);
+      const friendHits = collectDayHits(friendCourses, day.dayId, cellStart, cellEnd);
+
+      let status = 'free';
+      let statusLabel = 'ว่างตรงกัน';
+      let detailText = 'ว่างตรงกันทั้งคู่';
+
+      if (myHits.length > 0 && friendHits.length > 0) {
+        const allSame = myHits.every((m) =>
+          friendHits.some((f) => f.subjectId === m.subjectId && f.sec === m.sec)
+        ) &&
+          friendHits.every((f) =>
+            myHits.some((m) => m.subjectId === f.subjectId && m.sec === f.sec)
+          );
+
+        if (allSame) {
+          status = 'shared';
+          statusLabel = 'เรียนตรงกัน';
+          detailText = myHits
+            .map((c) => `${c.code} (Sec ${c.sec})${c.nameTh ? ` ${c.nameTh}` : ''}`)
+            .join(', ');
+        } else {
+          status = 'conflict';
+          statusLabel = 'เวลาชนกัน';
+          const myTxt = myHits.map((c) => `${c.code} (Sec ${c.sec})`).join(', ');
+          const frTxt = friendHits.map((c) => `${c.code} (Sec ${c.sec})`).join(', ');
+          detailText = `เรา: ${myTxt} · เพื่อน: ${frTxt}`;
+        }
+      } else if (myHits.length > 0) {
+        status = 'my-busy';
+        statusLabel = 'เรามีเรียน';
+        detailText = `เรา: ${myHits.map((c) => `${c.code} (Sec ${c.sec})`).join(', ')}`;
+      } else if (friendHits.length > 0) {
+        status = 'friend-busy';
+        statusLabel = 'เพื่อนมีเรียน';
+        detailText = `เพื่อน: ${friendHits.map((c) => `${c.code} (Sec ${c.sec})`).join(', ')}`;
+      }
+
+      const tooltip = `วัน${day.nameTh} ${rangeLabel} · ${statusLabel}${
+        status === 'free' ? '' : ` (${detailText})`
+      }`;
+
+      return {
+        key: `${day.dayId}-${hour}`,
+        dayId: day.dayId,
+        dayNameTh: day.nameTh,
+        hour,
+        rangeLabel,
+        status,
+        statusLabel,
+        detailText,
+        tooltip,
+      };
+    });
+
+    return { hour, timeLabel, cells };
+  });
+
+  return { days, rows };
 }
 
 /**
@@ -59,15 +182,27 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   const [copyMode, setCopyMode] = useState('replace'); // 'replace' | 'merge'
   const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
 
-  // Tab 2: Plan Diff
+  // Tab 2: Plan Diff & Common Free-Slot Finder
+  const [diffSubTab, setDiffSubTab] = useState('self'); // 'self' | 'friend'
   const [diffBaseId, setDiffBaseId] = useState('A');
   const [diffTargetId, setDiffTargetId] = useState('B');
   const [hideUnchanged, setHideUnchanged] = useState(false);
+  const [freeMyPlanId, setFreeMyPlanId] = useState(activePlanId);
+  const [friendShareInput, setFriendShareInput] = useState('');
+  const [friendPlan, setFriendPlan] = useState(null);
+  const [friendLoadError, setFriendLoadError] = useState('');
+  const [selectedGridCell, setSelectedGridCell] = useState(null);
+  const friendFileInputRef = useRef(null);
 
   // Tab 3: Backup, Restore JSON & Share Link / QR Code
   const [backupSubTab, setBackupSubTab] = useState('share'); // 'share' | 'json'
   const [sharePlanId, setSharePlanId] = useState(activePlanId);
-  const [shareBaseUrl, setShareBaseUrl] = useState(() => getDefaultShareBaseUrl());
+  const [shareBaseUrl, setShareBaseUrl] = useState(
+    () => loadSavedShareBaseUrl() || getDefaultShareBaseUrl()
+  );
+  const [isShareHostOpen, setIsShareHostOpen] = useState(
+    () => Boolean(loadSavedShareBaseUrl()) || isLocalDevHost()
+  );
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef(null);
   const [exportPlanId, setExportPlanId] = useState(activePlanId);
@@ -89,6 +224,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     setSharePlanId(activePlanId);
     setExportPlanId(activePlanId);
     setImportTargetId(activePlanId);
+    setFreeMyPlanId(activePlanId);
     setCopiedLink(false);
   }, [activePlanId]);
 
@@ -132,7 +268,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   );
 
   const qrResult = useMemo(
-    () => (shareResult.ok ? generateQrPathData(shareResult.url, { margin: 3 }) : null),
+    () => (shareResult.ok ? generateQrPathData(shareResult.url, { margin: 4 }) : null),
     [shareResult]
   );
 
@@ -140,6 +276,33 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     () => comparePlansById(plans, diffBaseId, diffTargetId),
     [plans, diffBaseId, diffTargetId]
   );
+
+  const freeSlotResult = useMemo(() => {
+    if (!friendPlan) {
+      return null;
+    }
+    return findCommonFreeSlots(plans[freeMyPlanId], friendPlan);
+  }, [plans, freeMyPlanId, friendPlan]);
+
+  const weeklyGridData = useMemo(() => {
+    if (!friendPlan || !freeSlotResult) {
+      return null;
+    }
+    return buildWeeklyComparisonGrid(plans[freeMyPlanId], friendPlan, freeSlotResult.days);
+  }, [plans, freeMyPlanId, friendPlan, freeSlotResult]);
+
+  const activeGridCell = useMemo(() => {
+    if (!weeklyGridData || !selectedGridCell) {
+      return null;
+    }
+    for (const row of weeklyGridData.rows) {
+      const found = row.cells.find((c) => c.key === selectedGridCell);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }, [weeklyGridData, selectedGridCell]);
 
   const diffRows = useMemo(() => {
     const leftCourses = plans[diffBaseId]?.courses || [];
@@ -308,6 +471,78 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     } catch {
       setActionError('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้');
     }
+  }
+
+  function handleLoadFriendShareLink(e) {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+    const trimmed = friendShareInput.trim();
+    if (!trimmed) {
+      setFriendLoadError('กรุณาวางลิงก์แชร์ที่มี ?sharePlan=... ของเพื่อนก่อน');
+      return;
+    }
+
+    const decoded = decodePlanFromUrl(trimmed);
+    if (!decoded.hasShareParam) {
+      setFriendLoadError('ไม่พบพารามิเตอร์ ?sharePlan=... ในลิงก์ที่วาง');
+      return;
+    }
+    if (!decoded.ok) {
+      setFriendLoadError(decoded.error || 'ไม่สามารถอ่านลิงก์แชร์ของเพื่อนได้');
+      return;
+    }
+
+    setFriendPlan({
+      name: decoded.data.planName || 'แผนของเพื่อน',
+      source: 'link',
+      courses: decoded.data.courses,
+      stats: decoded.data.stats,
+      missingCourses: decoded.data.missingCourses || [],
+    });
+    setSelectedGridCell(null);
+    setFriendLoadError('');
+  }
+
+  async function handleLoadFriendJsonFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) {
+      return;
+    }
+
+    try {
+      const rawText = await file.text();
+      const parsed = parsePlanImportJson(rawText);
+      if (!parsed.ok) {
+        setFriendLoadError(parsed.error || 'ไม่สามารถอ่านไฟล์ JSON ของเพื่อนได้');
+        return;
+      }
+
+      const courses = parsed.data.courses;
+      const totalCredits = courses.reduce((sum, item) => sum + (Number(item.creditNum) || 0), 0);
+      setFriendPlan({
+        name: parsed.data.planName || file.name.replace(/\.json$/i, '') || 'แผนจากไฟล์ JSON',
+        source: 'json',
+        courses,
+        stats: {
+          courseCount: courses.length,
+          totalCredits,
+        },
+        missingCourses: [],
+      });
+      setSelectedGridCell(null);
+      setFriendLoadError('');
+    } catch {
+      setFriendLoadError('ไม่สามารถอ่านไฟล์ JSON ของเพื่อนได้');
+    }
+  }
+
+  function handleClearFriendPlan() {
+    setFriendPlan(null);
+    setFriendShareInput('');
+    setSelectedGridCell(null);
+    setFriendLoadError('');
   }
 
   async function handleCopyShareLink() {
@@ -732,136 +967,346 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
 
           {activeTab === 'diff' && (
             <div className="part4-tab-body">
-              <div className="part4-diff-toolbar">
+              <div className="part4-segment-bar" role="tablist" aria-label="โหมดการเทียบแผน">
                 <button
                   type="button"
-                  className={`part4-diff-toggle${hideUnchanged ? ' is-active' : ''}`}
-                  aria-pressed={hideUnchanged}
-                  onClick={() => setHideUnchanged((prev) => !prev)}
+                  role="tab"
+                  aria-selected={diffSubTab === 'self'}
+                  className={`part4-segment-btn${diffSubTab === 'self' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDiffSubTab('self');
+                    clearMessages();
+                  }}
                 >
-                  {hideUnchanged
-                    ? `แสดงวิชาที่เหมือนกัน (${diffResult.unchanged.length})`
-                    : `ซ่อนวิชาที่เหมือนกัน (${diffResult.unchanged.length})`}
+                  เทียบแผนตัวเอง (A/B/C)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={diffSubTab === 'friend'}
+                  className={`part4-segment-btn${diffSubTab === 'friend' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDiffSubTab('friend');
+                    clearMessages();
+                  }}
+                >
+                  เทียบคาบว่างกับเพื่อน
                 </button>
               </div>
 
-              <div className="part4-diff-headers">
-                <div className="part4-diff-col-header">
-                  <select
-                    className="part4-select"
-                    value={diffBaseId}
-                    onChange={(e) => setDiffBaseId(e.target.value)}
-                    aria-label="เลือกแผนฝั่งซ้าย"
-                  >
-                    {planIds.map((id) => (
-                      <option key={id} value={id}>
-                        แผน {id}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="part4-diff-col-meta">
-                    {diffResult.basePlan.stats.courseCount} วิชา ·{' '}
-                    {diffResult.basePlan.stats.totalCredits} นก.
-                  </span>
-                </div>
+              {diffSubTab === 'self' && (
+                <>
+                  <div className="part4-diff-toolbar">
+                    <button
+                      type="button"
+                      className={`part4-diff-toggle${hideUnchanged ? ' is-active' : ''}`}
+                      aria-pressed={hideUnchanged}
+                      onClick={() => setHideUnchanged((prev) => !prev)}
+                    >
+                      {hideUnchanged
+                        ? `แสดงวิชาที่เหมือนกัน (${diffResult.unchanged.length})`
+                        : `ซ่อนวิชาที่เหมือนกัน (${diffResult.unchanged.length})`}
+                    </button>
+                  </div>
 
-                <div className="part4-diff-col-header">
-                  <select
-                    className="part4-select"
-                    value={diffTargetId}
-                    onChange={(e) => setDiffTargetId(e.target.value)}
-                    aria-label="เลือกแผนฝั่งขวา"
-                  >
-                    {planIds.map((id) => (
-                      <option key={id} value={id}>
-                        แผน {id}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="part4-diff-col-meta">
-                    {diffResult.targetPlan.stats.courseCount} วิชา ·{' '}
-                    {diffResult.targetPlan.stats.totalCredits} นก.
-                  </span>
-                </div>
-              </div>
-
-              <div className="part4-diff-scroll">
-                {diffRows.length === 0 ? (
-                  <div className="part4-diff-empty">ทั้งสองแผนยังไม่มีรายวิชา</div>
-                ) : visibleDiffRows.length === 0 ? (
-                  <div className="part4-diff-empty">ไม่มีจุดต่าง — ทั้งสองแผนเหมือนกันทุกวิชา</div>
-                ) : (
-                  visibleDiffRows.map((row) => (
-                    <div key={row.subjectId} className="part4-diff-pair-row">
-                      {row.leftCourse ? (
-                        <div
-                          className={`part4-diff-card ${
-                            row.status === 'only-left'
-                              ? 'is-only-left'
-                              : row.status === 'changed-sec'
-                                ? 'is-changed-sec'
-                                : 'is-same'
-                          }`}
-                        >
-                          <div className="part4-diff-card-top">
-                            <span className="part4-diff-code">{row.leftCourse.code}</span>
-                            <span
-                              className={`part4-diff-sec-pill${
-                                row.status === 'changed-sec' ? ' is-highlight' : ''
-                              }`}
-                            >
-                              {row.status === 'changed-sec'
-                                ? `Sec ${row.leftCourse.sec} vs Sec ${row.rightCourse.sec}`
-                                : `Sec ${row.leftCourse.sec}`}
-                            </span>
-                          </div>
-                          <div className="part4-diff-card-name">{row.leftCourse.nameTh}</div>
-                          <div className="part4-diff-card-meta">
-                            {row.leftCourse.creditNum} นก. · {formatSlotHint(row.leftCourse)}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="part4-diff-placeholder" aria-hidden="true">
-                          —
-                        </div>
-                      )}
-
-                      {row.rightCourse ? (
-                        <div
-                          className={`part4-diff-card ${
-                            row.status === 'only-right'
-                              ? 'is-only-right'
-                              : row.status === 'changed-sec'
-                                ? 'is-changed-sec'
-                                : 'is-same'
-                          }`}
-                        >
-                          <div className="part4-diff-card-top">
-                            <span className="part4-diff-code">{row.rightCourse.code}</span>
-                            <span
-                              className={`part4-diff-sec-pill${
-                                row.status === 'changed-sec' ? ' is-highlight' : ''
-                              }`}
-                            >
-                              {row.status === 'changed-sec'
-                                ? `Sec ${row.rightCourse.sec} vs Sec ${row.leftCourse.sec}`
-                                : `Sec ${row.rightCourse.sec}`}
-                            </span>
-                          </div>
-                          <div className="part4-diff-card-name">{row.rightCourse.nameTh}</div>
-                          <div className="part4-diff-card-meta">
-                            {row.rightCourse.creditNum} นก. · {formatSlotHint(row.rightCourse)}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="part4-diff-placeholder" aria-hidden="true">
-                          —
-                        </div>
-                      )}
+                  <div className="part4-diff-headers">
+                    <div className="part4-diff-col-header">
+                      <select
+                        className="part4-select"
+                        value={diffBaseId}
+                        onChange={(e) => setDiffBaseId(e.target.value)}
+                        aria-label="เลือกแผนฝั่งซ้าย"
+                      >
+                        {planIds.map((id) => (
+                          <option key={id} value={id}>
+                            แผน {id}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="part4-diff-col-meta">
+                        {diffResult.basePlan.stats.courseCount} วิชา ·{' '}
+                        {diffResult.basePlan.stats.totalCredits} นก.
+                      </span>
                     </div>
-                  ))
-                )}
-              </div>
+
+                    <div className="part4-diff-col-header">
+                      <select
+                        className="part4-select"
+                        value={diffTargetId}
+                        onChange={(e) => setDiffTargetId(e.target.value)}
+                        aria-label="เลือกแผนฝั่งขวา"
+                      >
+                        {planIds.map((id) => (
+                          <option key={id} value={id}>
+                            แผน {id}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="part4-diff-col-meta">
+                        {diffResult.targetPlan.stats.courseCount} วิชา ·{' '}
+                        {diffResult.targetPlan.stats.totalCredits} นก.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="part4-diff-scroll">
+                    {diffRows.length === 0 ? (
+                      <div className="part4-diff-empty">ทั้งสองแผนยังไม่มีรายวิชา</div>
+                    ) : visibleDiffRows.length === 0 ? (
+                      <div className="part4-diff-empty">ไม่มีจุดต่าง — ทั้งสองแผนเหมือนกันทุกวิชา</div>
+                    ) : (
+                      visibleDiffRows.map((row) => (
+                        <div key={row.subjectId} className="part4-diff-pair-row">
+                          {row.leftCourse ? (
+                            <div
+                              className={`part4-diff-card ${
+                                row.status === 'only-left'
+                                  ? 'is-only-left'
+                                  : row.status === 'changed-sec'
+                                    ? 'is-changed-sec'
+                                    : 'is-same'
+                              }`}
+                            >
+                              <div className="part4-diff-card-top">
+                                <span className="part4-diff-code">{row.leftCourse.code}</span>
+                                <span
+                                  className={`part4-diff-sec-pill${
+                                    row.status === 'changed-sec' ? ' is-highlight' : ''
+                                  }`}
+                                >
+                                  {row.status === 'changed-sec'
+                                    ? `Sec ${row.leftCourse.sec} vs Sec ${row.rightCourse.sec}`
+                                    : `Sec ${row.leftCourse.sec}`}
+                                </span>
+                              </div>
+                              <div className="part4-diff-card-name">{row.leftCourse.nameTh}</div>
+                              <div className="part4-diff-card-meta">
+                                {row.leftCourse.creditNum} นก. · {formatSlotHint(row.leftCourse)}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="part4-diff-placeholder" aria-hidden="true">
+                              —
+                            </div>
+                          )}
+
+                          {row.rightCourse ? (
+                            <div
+                              className={`part4-diff-card ${
+                                row.status === 'only-right'
+                                  ? 'is-only-right'
+                                  : row.status === 'changed-sec'
+                                    ? 'is-changed-sec'
+                                    : 'is-same'
+                              }`}
+                            >
+                              <div className="part4-diff-card-top">
+                                <span className="part4-diff-code">{row.rightCourse.code}</span>
+                                <span
+                                  className={`part4-diff-sec-pill${
+                                    row.status === 'changed-sec' ? ' is-highlight' : ''
+                                  }`}
+                                >
+                                  {row.status === 'changed-sec'
+                                    ? `Sec ${row.rightCourse.sec} vs Sec ${row.leftCourse.sec}`
+                                    : `Sec ${row.rightCourse.sec}`}
+                                </span>
+                              </div>
+                              <div className="part4-diff-card-name">{row.rightCourse.nameTh}</div>
+                              <div className="part4-diff-card-meta">
+                                {row.rightCourse.creditNum} นก. · {formatSlotHint(row.rightCourse)}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="part4-diff-placeholder" aria-hidden="true">
+                              —
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+
+              {diffSubTab === 'friend' && (
+                <div className="part4-free-wrap">
+                  <form className="part4-free-toolbar" onSubmit={handleLoadFriendShareLink}>
+                    <select
+                      id="part4FreeMyPlan"
+                      className="part4-select part4-free-plan-select"
+                      value={freeMyPlanId}
+                      onChange={(e) => {
+                        setFreeMyPlanId(e.target.value);
+                        setSelectedGridCell(null);
+                      }}
+                      aria-label="เลือกแผนของเราสำหรับเทียบคาบว่าง"
+                    >
+                      {planIds.map((id) => (
+                        <option key={id} value={id}>
+                          แผน {id} ({plans[id].courses.length})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      className="part4-input part4-share-url-input"
+                      value={friendShareInput}
+                      onChange={(e) => {
+                        setFriendShareInput(e.target.value);
+                        if (friendLoadError) {
+                          setFriendLoadError('');
+                        }
+                      }}
+                      placeholder="วางลิงก์ ?sharePlan=... ของเพื่อน"
+                      aria-label="วางลิงก์แชร์ของเพื่อนเพื่อเทียบคาบว่าง"
+                    />
+                    <button type="submit" className="part4-btn-sm is-primary">
+                      โหลด
+                    </button>
+                    <input
+                      ref={friendFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="part4-file-hidden"
+                      onChange={handleLoadFriendJsonFile}
+                      aria-label="นำเข้าไฟล์ JSON ของเพื่อนเพื่อเทียบคาบว่าง"
+                    />
+                    <button
+                      type="button"
+                      className="part4-btn-sm"
+                      title="นำเข้าไฟล์ .json ของเพื่อน"
+                      onClick={() => friendFileInputRef.current?.click()}
+                    >
+                      .json
+                    </button>
+                  </form>
+
+                  {friendLoadError && <div className="part4-error-note">{friendLoadError}</div>}
+
+                  {friendPlan && friendPlan.missingCourses?.length > 0 && (
+                    <div className="part4-receiver-warning">
+                      ข้าม {friendPlan.missingCourses.length} วิชาในลิงก์ที่ไม่ตรงกับระบบปัจจุบัน
+                    </div>
+                  )}
+
+                  {!friendPlan ? (
+                    <div className="part4-diff-empty">
+                      วางลิงก์ ?sharePlan=... หรือเลือกไฟล์ .json ของเพื่อนเพื่อดูตารางคาบว่าง
+                    </div>
+                  ) : (
+                    weeklyGridData && (
+                      <>
+                        <div className="part4-free-meta-bar">
+                          <div className="part4-free-friend-info">
+                            <span className="part4-free-friend-name">{friendPlan.name}</span>
+                            <span className="part4-free-friend-meta">
+                              ({friendPlan.stats.courseCount} วิชา)
+                            </span>
+                          </div>
+                          <div className="part4-free-legend" aria-label="คำอธิบายสีตาราง">
+                            <span className="part4-legend-item">
+                              <span className="part4-legend-dot is-free" aria-hidden="true" />
+                              ว่างตรงกัน
+                            </span>
+                            <span className="part4-legend-item">
+                              <span className="part4-legend-dot is-shared" aria-hidden="true" />
+                              เรียนตรงกัน
+                            </span>
+                            <span className="part4-legend-item">
+                              <span className="part4-legend-dot is-conflict" aria-hidden="true" />
+                              เวลาชนกัน
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="part4-btn-xs"
+                            onClick={handleClearFriendPlan}
+                          >
+                            ล้าง
+                          </button>
+                        </div>
+
+                        <div
+                          className="part4-free-grid"
+                          style={{ '--part4-day-count': weeklyGridData.days.length }}
+                          role="grid"
+                          aria-label="ตารางเปรียบเทียบคาบว่างรายสัปดาห์กับเพื่อน"
+                        >
+                          <div className="part4-grid-head-corner" aria-hidden="true">
+                            เวลา
+                          </div>
+                          {weeklyGridData.days.map((day) => (
+                            <div
+                              key={day.dayId}
+                              className="part4-grid-day-head"
+                              title={`วัน${day.nameTh}`}
+                            >
+                              {day.shortTh}
+                            </div>
+                          ))}
+
+                          {weeklyGridData.rows.map((row) => (
+                            <React.Fragment key={row.hour}>
+                              <div className="part4-grid-time">{row.timeLabel}</div>
+                              {row.cells.map((cell) => {
+                                const isSelected = selectedGridCell === cell.key;
+                                return (
+                                  <button
+                                    key={cell.key}
+                                    type="button"
+                                    className={`part4-grid-cell is-${cell.status}${
+                                      isSelected ? ' is-selected' : ''
+                                    }`}
+                                    title={cell.tooltip}
+                                    aria-label={cell.tooltip}
+                                    aria-pressed={isSelected}
+                                    onClick={() =>
+                                      setSelectedGridCell((prev) =>
+                                        prev === cell.key ? null : cell.key
+                                      )
+                                    }
+                                  >
+                                    {cell.status === 'conflict'
+                                      ? 'ชน'
+                                      : cell.status === 'shared'
+                                        ? 'ตรง'
+                                        : cell.status === 'my-busy'
+                                          ? 'เรา'
+                                          : cell.status === 'friend-busy'
+                                            ? 'เพื่อน'
+                                            : ''}
+                                  </button>
+                                );
+                              })}
+                            </React.Fragment>
+                          ))}
+                        </div>
+
+                        <div className="part4-grid-detail" role="status" aria-live="polite">
+                          {activeGridCell ? (
+                            <>
+                              <span
+                                className={`part4-grid-detail-tag is-${activeGridCell.status}`}
+                              >
+                                {activeGridCell.statusLabel}
+                              </span>
+                              <span className="part4-grid-detail-text">
+                                วัน{activeGridCell.dayNameTh} {activeGridCell.rangeLabel} ·{' '}
+                                {activeGridCell.detailText}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="part4-muted-hint">
+                              ชี้หรือแตะช่องในตารางเพื่อดูรายละเอียดวิชาและเวลา
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    )
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -939,6 +1384,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                               className="part4-input part4-share-url-input"
                               value={shareResult.url}
                               readOnly
+                              onClick={(e) => e.currentTarget.select()}
                               onFocus={(e) => e.target.select()}
                               aria-label="ลิงก์แชร์แผนตารางเรียน"
                             />
@@ -946,71 +1392,126 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                               type="button"
                               className={`part4-btn-sm${copiedLink ? ' is-copied' : ' is-primary'}`}
                               onClick={handleCopyShareLink}
+                              aria-live="polite"
                             >
-                              {copiedLink ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}
+                              {copiedLink ? 'คัดลอกแล้ว ✓' : 'คัดลอกลิงก์'}
                             </button>
                           </div>
 
                           {qrResult?.ok ? (
-                            <div className="part4-qr-box">
-                              <div className="part4-qr-frame">
-                                <svg
-                                  className="part4-qr-svg"
-                                  viewBox={`0 0 ${qrResult.viewBoxSize} ${qrResult.viewBoxSize}`}
-                                  role="img"
-                                  aria-label={`QR Code สำหรับแชร์แผน ${sharePlanId}`}
-                                >
-                                  <rect
-                                    width={qrResult.viewBoxSize}
-                                    height={qrResult.viewBoxSize}
-                                    fill="#ffffff"
-                                  />
-                                  <path d={qrResult.pathD} fill="#0f172a" />
-                                </svg>
+                            <>
+                              <div className="part4-qr-box">
+                                <div className="part4-qr-frame">
+                                  <svg
+                                    className="part4-qr-svg"
+                                    viewBox={`0 0 ${qrResult.viewBoxSize} ${qrResult.viewBoxSize}`}
+                                    shapeRendering="crispEdges"
+                                    role="img"
+                                    aria-label={`QR Code สำหรับแชร์แผน ${sharePlanId}`}
+                                  >
+                                    <rect
+                                      width={qrResult.viewBoxSize}
+                                      height={qrResult.viewBoxSize}
+                                      fill="#ffffff"
+                                    />
+                                    <path d={qrResult.pathD} fill="#000000" />
+                                  </svg>
+                                </div>
+                                <div className="part4-qr-caption">
+                                  <strong>สแกน QR Code หรือส่งลิงก์ให้เพื่อน</strong>
+                                  <span>เปิดลิงก์แล้วสามารถเลือกบันทึกลงแผน A / B / C ได้ทันที</span>
+                                </div>
                               </div>
-                              <div className="part4-qr-caption">
-                                <strong>สแกน QR Code หรือส่งลิงก์ให้เพื่อน</strong>
-                                <span>เปิดลิงก์แล้วสามารถเลือกบันทึกลงแผน A / B / C ได้ทันที</span>
-                              </div>
-                            </div>
+                              {qrResult.isDense && (
+                                <div className="part4-qr-dense-warn" role="note">
+                                  <span>
+                                    ลิงก์ค่อนข้างยาว ทำให้จุด QR Code ถี่ขึ้น — หากกล้องสแกนติดยาก
+                                    แนะนำให้ส่งออกไฟล์{' '}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="part4-inline-link-btn"
+                                    onClick={() => {
+                                      setBackupSubTab('json');
+                                      clearMessages();
+                                    }}
+                                  >
+                                    .json แทน
+                                  </button>
+                                </div>
+                              )}
+                            </>
                           ) : (
-                            <div className="part4-muted-hint">{qrResult?.error}</div>
+                            <div className="part4-qr-dense-warn" role="note">
+                              <span>{qrResult?.error || 'ไม่สามารถสร้าง QR Code ได้'} — แนะนำให้ </span>
+                              <button
+                                type="button"
+                                className="part4-inline-link-btn"
+                                onClick={() => {
+                                  setBackupSubTab('json');
+                                  clearMessages();
+                                }}
+                              >
+                                ส่งออกไฟล์ .json แทน
+                              </button>
+                            </div>
                           )}
                         </>
                       )}
 
-                      <div className="part4-share-base-box">
-                        <label className="part4-field-label" htmlFor="part4ShareBaseUrl">
-                          Host / Base URL สำหรับแชร์
-                        </label>
-                        <div className="part4-share-base-row">
-                          <input
-                            id="part4ShareBaseUrl"
-                            type="text"
-                            className="part4-input part4-share-url-input"
-                            value={shareBaseUrl}
-                            onChange={(e) => {
-                              setShareBaseUrl(e.target.value);
-                              setCopiedLink(false);
-                            }}
-                            placeholder="http://192.168.1.10:5173/"
-                          />
-                          <button
-                            type="button"
-                            className="part4-btn-xs"
-                            disabled={shareBaseUrl === defaultShareBaseUrl}
-                            onClick={() => {
-                              setShareBaseUrl(defaultShareBaseUrl);
-                              setCopiedLink(false);
-                            }}
-                          >
-                            คืนค่าเดิม
-                          </button>
-                        </div>
-                        <div className="part4-muted-hint">
-                          หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
-                          เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173/</code>)
-                        </div>
+                      <div className="part4-share-host-wrap">
+                        <button
+                          type="button"
+                          className={`part4-share-host-toggle${
+                            isShareHostOpen || !shareResult.ok ? ' is-open' : ''
+                          }`}
+                          aria-expanded={isShareHostOpen || !shareResult.ok}
+                          onClick={() => setIsShareHostOpen((prev) => !prev)}
+                        >
+                          <span>ตั้งค่า Host / Base URL สำหรับแชร์</span>
+                          <span className="part4-collapse-chevron" aria-hidden="true">
+                            {isShareHostOpen || !shareResult.ok ? '▴' : '▾'}
+                          </span>
+                        </button>
+
+                        {(isShareHostOpen || !shareResult.ok) && (
+                          <div className="part4-share-base-box">
+                            <div className="part4-share-base-row">
+                              <input
+                                id="part4ShareBaseUrl"
+                                type="text"
+                                className="part4-input part4-share-url-input"
+                                value={shareBaseUrl}
+                                onChange={(e) => {
+                                  const nextValue = e.target.value;
+                                  setShareBaseUrl(nextValue);
+                                  saveShareBaseUrl(nextValue);
+                                  setCopiedLink(false);
+                                }}
+                                placeholder="http://192.168.1.10:5173"
+                                aria-label="Host / Base URL สำหรับแชร์"
+                              />
+                              <button
+                                type="button"
+                                className="part4-btn-xs"
+                                disabled={
+                                  shareBaseUrl.trim().replace(/\/+$/, '') === defaultShareBaseUrl
+                                }
+                                onClick={() => {
+                                  clearSavedShareBaseUrl();
+                                  setShareBaseUrl(defaultShareBaseUrl);
+                                  setCopiedLink(false);
+                                }}
+                              >
+                                คืนค่าต้นทาง
+                              </button>
+                            </div>
+                            <div className="part4-muted-hint">
+                              หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
+                              เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173</code>)
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </>
                   )}

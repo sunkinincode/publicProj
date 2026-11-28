@@ -3,6 +3,9 @@
  * Zero external dependencies — encodes UTF-8 strings up to ~520 bytes into a scannable SVG path.
  */
 
+export const QR_DENSE_VERSION_THRESHOLD = 9;
+export const QR_DENSE_BYTE_THRESHOLD = 220;
+
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
 
@@ -534,6 +537,8 @@ export function generateQrMatrix(text) {
   return {
     ok: true,
     version,
+    eccLevel: 'L',
+    byteLength: bytes.length,
     moduleCount: size,
     matrix: bestModules,
     error: null,
@@ -542,12 +547,16 @@ export function generateQrMatrix(text) {
 
 /**
  * Generates an SVG path string (`d`) and viewBox size for rendering a QR Code natively in React.
+ * Enforces an ISO/IEC 18004 minimum quiet zone of 4 modules for reliable mobile scanning.
  *
  * @param {string} text
  * @param {{ margin?: number }} [options]
  * @returns {{
  *   ok: boolean,
  *   version: number|null,
+ *   eccLevel: 'L',
+ *   byteLength: number,
+ *   isDense: boolean,
  *   moduleCount: number,
  *   viewBoxSize: number,
  *   pathD: string,
@@ -560,6 +569,9 @@ export function generateQrPathData(text, { margin = 4 } = {}) {
     return {
       ok: false,
       version: null,
+      eccLevel: 'L',
+      byteLength: 0,
+      isDense: false,
       moduleCount: 0,
       viewBoxSize: 0,
       pathD: '',
@@ -567,8 +579,8 @@ export function generateQrPathData(text, { margin = 4 } = {}) {
     };
   }
 
-  const { moduleCount, matrix, version } = qr;
-  const safeMargin = Number.isInteger(margin) && margin >= 0 ? margin : 4;
+  const { moduleCount, matrix, version, byteLength, eccLevel } = qr;
+  const safeMargin = Number.isInteger(margin) && margin >= 4 ? margin : 4;
   const parts = [];
 
   for (let r = 0; r < moduleCount; r += 1) {
@@ -590,6 +602,9 @@ export function generateQrPathData(text, { margin = 4 } = {}) {
   return {
     ok: true,
     version,
+    eccLevel,
+    byteLength,
+    isDense: version >= QR_DENSE_VERSION_THRESHOLD || byteLength >= QR_DENSE_BYTE_THRESHOLD,
     moduleCount,
     viewBoxSize: moduleCount + safeMargin * 2,
     pathD: parts.join(''),

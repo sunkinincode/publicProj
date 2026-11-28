@@ -9,6 +9,8 @@ import {
 export const SHARE_PARAM_KEY = 'sharePlan';
 export const SHARE_PAYLOAD_VERSION = 1;
 export const MAX_SHARE_TOKEN_LENGTH = 4096;
+export const DEFAULT_FALLBACK_BASE_URL = 'http://localhost:5173';
+export const SHARE_BASE_URL_STORAGE_KEY = 'psu-timetable:part4:share-base-url:v1';
 
 function encodeBytesToBase64(bytes) {
   if (typeof Buffer === 'function') {
@@ -63,26 +65,36 @@ export function decodeBase64UrlToUtf8(token) {
   return decodeURIComponent(escape(binary));
 }
 
+function stripTrailingSlashes(value) {
+  return String(value ?? '').replace(/\/+$/, '');
+}
+
 /**
- * Returns the clean default base URL (`origin + pathname`) without query or hash.
+ * Returns the clean default base URL (`window.location.origin` without trailing `/`)
+ * when running in a browser, or `http://localhost:5173` outside a browser (`window` undefined).
  * @returns {string}
  */
 export function getDefaultShareBaseUrl() {
-  const winLoc = globalThis?.window?.location || globalThis?.location;
-  if (winLoc && typeof winLoc.origin === 'string' && winLoc.origin !== 'null') {
-    const pathname =
-      typeof winLoc.pathname === 'string' && winLoc.pathname ? winLoc.pathname : '/';
-    return `${winLoc.origin}${pathname}`;
-  }
-  if (winLoc && typeof winLoc.href === 'string' && winLoc.href.trim()) {
-    try {
-      const parsed = new URL(winLoc.href);
-      return `${parsed.origin}${parsed.pathname || '/'}`;
-    } catch {
-      // fall through
+  if (typeof window !== 'undefined' && window?.location) {
+    if (
+      typeof window.location.origin === 'string' &&
+      window.location.origin.trim() &&
+      window.location.origin !== 'null'
+    ) {
+      return stripTrailingSlashes(window.location.origin.trim());
+    }
+    if (typeof window.location.href === 'string' && window.location.href.trim()) {
+      try {
+        const parsed = new URL(window.location.href);
+        if (parsed.origin && parsed.origin !== 'null') {
+          return stripTrailingSlashes(parsed.origin);
+        }
+      } catch {
+        // fall through
+      }
     }
   }
-  return 'http://localhost:5173/';
+  return DEFAULT_FALLBACK_BASE_URL;
 }
 
 function resolveBaseUrlObject(optionsOrBaseUrl) {
@@ -94,19 +106,59 @@ function resolveBaseUrlObject(optionsOrBaseUrl) {
     raw = typeof candidate === 'string' ? candidate.trim() : '';
   }
 
-  if (!raw) {
-    return new URL(getDefaultShareBaseUrl());
-  }
-
-  const normalized = raw.includes('://') ? raw : `http://${raw}`;
-  const urlObj = new URL(normalized);
+  const target = raw || getDefaultShareBaseUrl();
+  const withProtocol = target.includes('://') ? target : `http://${target}`;
+  const cleaned = stripTrailingSlashes(withProtocol);
+  const urlObj = new URL(cleaned);
   if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
     throw new Error('Invalid protocol');
   }
   if (!urlObj.hostname) {
     throw new Error('Missing hostname');
   }
+  if (urlObj.pathname.length > 1) {
+    urlObj.pathname = stripTrailingSlashes(urlObj.pathname) || '/';
+  }
   return urlObj;
+}
+
+export function loadSavedShareBaseUrl() {
+  try {
+    if (typeof globalThis?.localStorage === 'undefined') {
+      return '';
+    }
+    const saved = globalThis.localStorage.getItem(SHARE_BASE_URL_STORAGE_KEY);
+    return typeof saved === 'string' ? stripTrailingSlashes(saved.trim()) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveShareBaseUrl(rawUrl) {
+  try {
+    if (typeof globalThis?.localStorage === 'undefined') {
+      return;
+    }
+    const cleaned = typeof rawUrl === 'string' ? stripTrailingSlashes(rawUrl.trim()) : '';
+    if (!cleaned || cleaned === getDefaultShareBaseUrl()) {
+      globalThis.localStorage.removeItem(SHARE_BASE_URL_STORAGE_KEY);
+      return;
+    }
+    globalThis.localStorage.setItem(SHARE_BASE_URL_STORAGE_KEY, cleaned);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearSavedShareBaseUrl() {
+  try {
+    if (typeof globalThis?.localStorage === 'undefined') {
+      return;
+    }
+    globalThis.localStorage.removeItem(SHARE_BASE_URL_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function extractShareToken(urlOrSearch) {

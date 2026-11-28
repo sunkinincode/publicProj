@@ -380,3 +380,234 @@ export function parsePlanImportJson(rawText) {
     error: null,
   };
 }
+
+export const WEEKDAYS = [
+  { id: 0, nameTh: 'จันทร์', shortTh: 'จ.' },
+  { id: 1, nameTh: 'อังคาร', shortTh: 'อ.' },
+  { id: 2, nameTh: 'พุธ', shortTh: 'พ.' },
+  { id: 3, nameTh: 'พฤหัสบดี', shortTh: 'พฤ.' },
+  { id: 4, nameTh: 'ศุกร์', shortTh: 'ศ.' },
+  { id: 5, nameTh: 'เสาร์', shortTh: 'ส.' },
+  { id: 6, nameTh: 'อาทิตย์', shortTh: 'อา.' },
+];
+
+export function formatMinutesToTime(minutes) {
+  const safe = Math.max(0, Math.floor(Number(minutes) || 0));
+  const hh = String(Math.floor(safe / 60)).padStart(2, '0');
+  const mm = String(safe % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatDurationThai(minutes) {
+  const safe = Math.max(0, Math.floor(Number(minutes) || 0));
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (hours > 0 && mins > 0) {
+    return `${hours} ชม. ${mins} นาที`;
+  }
+  if (hours > 0) {
+    return `${hours} ชม.`;
+  }
+  return `${mins} นาที`;
+}
+
+function extractPlanDaySlots(plan) {
+  const safePlan = toSafePlanMeta(plan);
+  const byDay = new Map();
+  let unscheduledCount = 0;
+
+  for (const course of safePlan.courses) {
+    const rawSlots = Array.isArray(course.section?.slots) ? course.section.slots : [];
+    const validSlots = [];
+
+    for (const slot of rawSlots) {
+      const day = Number(slot?.day);
+      const start = Number(slot?.start);
+      const end = Number(slot?.end);
+      if (
+        Number.isInteger(day) &&
+        day >= 0 &&
+        day <= 6 &&
+        Number.isFinite(start) &&
+        Number.isFinite(end) &&
+        end > start
+      ) {
+        validSlots.push({ day, start, end, course });
+      }
+    }
+
+    if (validSlots.length === 0) {
+      unscheduledCount += 1;
+      continue;
+    }
+
+    for (const item of validSlots) {
+      if (!byDay.has(item.day)) {
+        byDay.set(item.day, []);
+      }
+      byDay.get(item.day).push(item);
+    }
+  }
+
+  return { planMeta: safePlan, byDay, unscheduledCount };
+}
+
+function mergeIntervals(intervals) {
+  if (!intervals.length) {
+    return [];
+  }
+  const sorted = [...intervals].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = [{ start: sorted[0].start, end: sorted[0].end }];
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const curr = sorted[i];
+    const last = merged[merged.length - 1];
+    if (curr.start <= last.end) {
+      last.end = Math.max(last.end, curr.end);
+    } else {
+      merged.push({ start: curr.start, end: curr.end });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Computes common free slots and overlapping class times between `myPlan` and `friendPlan`
+ * across Mon-Fri (plus Sat/Sun when either plan has classes on those days).
+ *
+ * @param {object} myPlan
+ * @param {object} friendPlan
+ * @param {{ dayStart?: number, dayEnd?: number, minSlotMinutes?: number }} [options]
+ * @returns {object}
+ */
+export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
+  const dayStart = Number.isFinite(Number(options.dayStart)) ? Number(options.dayStart) : 480;
+  const dayEnd = Number.isFinite(Number(options.dayEnd)) ? Number(options.dayEnd) : 1200;
+  const minSlotMinutes = Number.isFinite(Number(options.minSlotMinutes))
+    ? Math.max(1, Number(options.minSlotMinutes))
+    : 30;
+
+  const myExtracted = extractPlanDaySlots(myPlan);
+  const friendExtracted = extractPlanDaySlots(friendPlan);
+
+  const activeDayIds = [0, 1, 2, 3, 4];
+  for (const weekendId of [5, 6]) {
+    if (myExtracted.byDay.has(weekendId) || friendExtracted.byDay.has(weekendId)) {
+      activeDayIds.push(weekendId);
+    }
+  }
+
+  let totalFreeSlots = 0;
+  let totalFreeMinutes = 0;
+  let totalConflicts = 0;
+  let totalSharedClasses = 0;
+
+  const days = activeDayIds.map((dayId) => {
+    const dayInfo = WEEKDAYS[dayId];
+    const myDaySlots = myExtracted.byDay.get(dayId) || [];
+    const friendDaySlots = friendExtracted.byDay.get(dayId) || [];
+
+    const clampedBusy = [...myDaySlots, ...friendDaySlots]
+      .map((s) => ({
+        start: Math.max(dayStart, s.start),
+        end: Math.min(dayEnd, s.end),
+      }))
+      .filter((s) => s.end > s.start);
+
+    const busyMerged = mergeIntervals(clampedBusy);
+    const freeSlots = [];
+    let cursor = dayStart;
+
+    for (const busy of busyMerged) {
+      if (busy.start - cursor >= minSlotMinutes) {
+        const durationMinutes = busy.start - cursor;
+        freeSlots.push({
+          start: cursor,
+          end: busy.start,
+          durationMinutes,
+          label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(busy.start)}`,
+          durationLabel: formatDurationThai(durationMinutes),
+        });
+      }
+      cursor = Math.max(cursor, busy.end);
+    }
+
+    if (dayEnd - cursor >= minSlotMinutes) {
+      const durationMinutes = dayEnd - cursor;
+      freeSlots.push({
+        start: cursor,
+        end: dayEnd,
+        durationMinutes,
+        label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(dayEnd)}`,
+        durationLabel: formatDurationThai(durationMinutes),
+      });
+    }
+
+    const overlaps = [];
+    for (const mySlot of myDaySlots) {
+      for (const friendSlot of friendDaySlots) {
+        const overlapStart = Math.max(mySlot.start, friendSlot.start);
+        const overlapEnd = Math.min(mySlot.end, friendSlot.end);
+        if (overlapStart < overlapEnd) {
+          const sameCourse =
+            mySlot.course.subjectId === friendSlot.course.subjectId &&
+            mySlot.course.sec === friendSlot.course.sec;
+          overlaps.push({
+            myCourse: mySlot.course,
+            friendCourse: friendSlot.course,
+            start: overlapStart,
+            end: overlapEnd,
+            durationMinutes: overlapEnd - overlapStart,
+            label: `${formatMinutesToTime(overlapStart)}–${formatMinutesToTime(overlapEnd)}`,
+            sameCourse,
+          });
+        }
+      }
+    }
+
+    overlaps.sort(
+      (a, b) =>
+        a.start - b.start ||
+        a.end - b.end ||
+        String(a.myCourse?.code || '').localeCompare(String(b.myCourse?.code || ''))
+    );
+
+    const dayFreeMinutes = freeSlots.reduce((sum, item) => sum + item.durationMinutes, 0);
+    const conflictCount = overlaps.filter((o) => !o.sameCourse).length;
+    const sharedClassCount = overlaps.filter((o) => o.sameCourse).length;
+
+    totalFreeSlots += freeSlots.length;
+    totalFreeMinutes += dayFreeMinutes;
+    totalConflicts += conflictCount;
+    totalSharedClasses += sharedClassCount;
+
+    return {
+      dayId,
+      nameTh: dayInfo.nameTh,
+      shortTh: dayInfo.shortTh,
+      freeSlots,
+      freeMinutes: dayFreeMinutes,
+      freeDurationLabel: formatDurationThai(dayFreeMinutes),
+      myBusyCount: myDaySlots.length,
+      friendBusyCount: friendDaySlots.length,
+      overlaps,
+      conflictCount,
+      sharedClassCount,
+    };
+  });
+
+  return {
+    dayStart,
+    dayEnd,
+    dayWindowLabel: `${formatMinutesToTime(dayStart)}–${formatMinutesToTime(dayEnd)}`,
+    minSlotMinutes,
+    days,
+    totalFreeSlots,
+    totalFreeMinutes,
+    totalFreeDurationLabel: formatDurationThai(totalFreeMinutes),
+    totalConflicts,
+    totalSharedClasses,
+    myUnscheduledCount: myExtracted.unscheduledCount,
+    friendUnscheduledCount: friendExtracted.unscheduledCount,
+  };
+}
