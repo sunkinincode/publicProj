@@ -1,0 +1,286 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  PLAN_IDS,
+  PLAN_STORAGE_KEY,
+  cloneCourses,
+  clonePlan as clonePlanState,
+  getCoursesSignature,
+  getPlanStats,
+  isValidPlanId,
+  loadPlansState,
+  mergePlanCourses,
+  renamePlan as renamePlanState,
+  resetPlan as resetPlanState,
+  savePlansState,
+  setPlanCourses,
+  switchActivePlan,
+} from './planStore.js';
+import {
+  buildExportFilename,
+  buildPlanExportPayload,
+  parsePlanImportJson,
+  serializePlanToJson,
+} from './planDiffAndJson.js';
+
+/**
+ * React hook for managing Plans A, B, and C with automatic localStorage persistence
+ * and two-way synchronization with App.jsx's `enrolledCourses` state.
+ *
+ * @param {{
+ *   enrolledCourses?: object[],
+ *   onReplaceSchedule?: (nextCourses: object[]) => void,
+ *   storageKey?: string
+ * }} [options]
+ */
+export function useMultiPlan({
+  enrolledCourses = [],
+  onReplaceSchedule,
+  storageKey = PLAN_STORAGE_KEY,
+} = {}) {
+  const [state, setState] = useState(() => loadPlansState(storageKey));
+  const [storageError, setStorageError] = useState(null);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const didHydrateRef = useRef(false);
+  const pendingPushSigRef = useRef(null);
+
+  const pushScheduleToApp = useCallback(
+    (nextCourses) => {
+      if (typeof onReplaceSchedule !== 'function') {
+        return;
+      }
+      const cloned = cloneCourses(nextCourses);
+      pendingPushSigRef.current = getCoursesSignature(cloned);
+      onReplaceSchedule(cloned);
+    },
+    [onReplaceSchedule]
+  );
+
+  // Two-way sync between App's enrolledCourses and the currently active plan
+  useEffect(() => {
+    const current = stateRef.current;
+    const activePlan = current.plans[current.activePlanId];
+    const incomingSig = getCoursesSignature(enrolledCourses);
+    const activeSig = getCoursesSignature(activePlan?.courses || []);
+
+    if (!didHydrateRef.current) {
+      didHydrateRef.current = true;
+      // On initial mount, hydrate App from localStorage if App starts empty
+      // while the saved active plan already contains courses.
+      if (
+        enrolledCourses.length === 0 &&
+        activePlan?.courses?.length > 0 &&
+        typeof onReplaceSchedule === 'function'
+      ) {
+        pushScheduleToApp(activePlan.courses);
+        return;
+      }
+    }
+
+    if (pendingPushSigRef.current !== null) {
+      if (incomingSig === pendingPushSigRef.current) {
+        pendingPushSigRef.current = null;
+      }
+      return;
+    }
+
+    if (incomingSig !== activeSig) {
+      setState((prev) => setPlanCourses(prev, prev.activePlanId, enrolledCourses));
+    }
+  }, [enrolledCourses, onReplaceSchedule, pushScheduleToApp]);
+
+  // Persist plans state to localStorage whenever state changes
+  useEffect(() => {
+    const result = savePlansState(state, storageKey);
+    setStorageError(result.ok ? null : result.error);
+  }, [state, storageKey]);
+
+  const switchPlan = useCallback(
+    (targetPlanId) => {
+      const current = stateRef.current;
+      const nextState = switchActivePlan(current, targetPlanId);
+      if (nextState === current) {
+        return;
+      }
+      stateRef.current = nextState;
+      setState(nextState);
+      pushScheduleToApp(nextState.plans[targetPlanId].courses);
+    },
+    [pushScheduleToApp]
+  );
+
+  const renamePlan = useCallback((planId, nextName) => {
+    setState((prev) => {
+      const nextState = renamePlanState(prev, planId, nextName);
+      stateRef.current = nextState;
+      return nextState;
+    });
+  }, []);
+
+  const resetPlan = useCallback(
+    (planId, options) => {
+      const current = stateRef.current;
+      const nextState = resetPlanState(current, planId, options);
+      if (nextState === current) {
+        return;
+      }
+      stateRef.current = nextState;
+      setState(nextState);
+      if (planId === nextState.activePlanId) {
+        pushScheduleToApp([]);
+      }
+    },
+    [pushScheduleToApp]
+  );
+
+  const clonePlan = useCallback(
+    (sourcePlanId, targetPlanId, options) => {
+      const current = stateRef.current;
+      const nextState = clonePlanState(current, sourcePlanId, targetPlanId, options);
+      if (nextState === current) {
+        return;
+      }
+      stateRef.current = nextState;
+      setState(nextState);
+      if (targetPlanId === nextState.activePlanId) {
+        pushScheduleToApp(nextState.plans[targetPlanId].courses);
+      }
+    },
+    [pushScheduleToApp]
+  );
+
+  const copyCoursesToPlan = useCallback(
+    (sourcePlanId, targetPlanId, subjectIds, options = {}) => {
+      clonePlan(sourcePlanId, targetPlanId, {
+        mode: 'merge',
+        overwriteExisting: true,
+        ...options,
+        subjectIds,
+      });
+    },
+    [clonePlan]
+  );
+
+  const replaceActivePlanCourses = useCallback(
+    (nextCourses) => {
+      const current = stateRef.current;
+      const nextState = setPlanCourses(current, current.activePlanId, nextCourses);
+      stateRef.current = nextState;
+      if (nextState !== current) {
+        setState(nextState);
+      }
+      pushScheduleToApp(nextState.plans[nextState.activePlanId].courses);
+    },
+    [pushScheduleToApp]
+  );
+
+  const exportPlanJson = useCallback((planId = stateRef.current.activePlanId) => {
+    if (!isValidPlanId(planId)) {
+      return null;
+    }
+    const plan = stateRef.current.plans[planId];
+    if (!plan) {
+      return null;
+    }
+    return {
+      filename: buildExportFilename(plan),
+      jsonText: serializePlanToJson(plan),
+      payload: buildPlanExportPayload(plan),
+    };
+  }, []);
+
+  const importPlanJson = useCallback(
+    (
+      targetPlanId,
+      rawJsonOrParsed,
+      { mode = 'replace', overwriteExisting = true, applyName = false } = {}
+    ) => {
+      if (!isValidPlanId(targetPlanId)) {
+        return { ok: false, error: 'รหัสแผนปลายทางไม่ถูกต้อง (ต้องเป็น A, B หรือ C)' };
+      }
+
+      const rawText =
+        typeof rawJsonOrParsed === 'string'
+          ? rawJsonOrParsed
+          : rawJsonOrParsed && typeof rawJsonOrParsed === 'object'
+            ? JSON.stringify(rawJsonOrParsed)
+            : '';
+
+      const parsed = parsePlanImportJson(rawText);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+
+      const current = stateRef.current;
+      let nextState =
+        mode === 'merge'
+          ? mergePlanCourses(current, targetPlanId, parsed.data.courses, { overwriteExisting })
+          : setPlanCourses(current, targetPlanId, parsed.data.courses);
+
+      const shouldRename = Boolean(applyName && parsed.data.planName);
+      if (shouldRename) {
+        nextState = renamePlanState(nextState, targetPlanId, parsed.data.planName);
+      }
+
+      if (nextState !== current) {
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+
+      if (targetPlanId === nextState.activePlanId) {
+        pushScheduleToApp(nextState.plans[targetPlanId].courses);
+      }
+
+      return {
+        ok: true,
+        planId: targetPlanId,
+        courseCount: nextState.plans[targetPlanId].courses.length,
+        importedCount: parsed.data.courses.length,
+        appliedName: shouldRename,
+        error: null,
+      };
+    },
+    [pushScheduleToApp]
+  );
+
+  const planList = useMemo(
+    () =>
+      PLAN_IDS.map((id) => {
+        const plan = state.plans[id];
+        return {
+          ...plan,
+          isActive: id === state.activePlanId,
+          stats: getPlanStats(plan),
+        };
+      }),
+    [state]
+  );
+
+  const activePlan = useMemo(() => {
+    const plan = state.plans[state.activePlanId];
+    return {
+      ...plan,
+      isActive: true,
+      stats: getPlanStats(plan),
+    };
+  }, [state]);
+
+  return {
+    planIds: PLAN_IDS,
+    activePlanId: state.activePlanId,
+    plans: state.plans,
+    planList,
+    activePlan,
+    storageError,
+    switchPlan,
+    renamePlan,
+    resetPlan,
+    clonePlan,
+    copyCoursesToPlan,
+    replaceActivePlanCourses,
+    exportPlanJson,
+    importPlanJson,
+  };
+}
