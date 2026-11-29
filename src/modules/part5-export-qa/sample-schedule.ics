@@ -1,0 +1,184 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//PSU Timetable//Part5 Export//TH
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:ตัวอย่างตารางเรียน ม.อ
+ . (2/2569)
+X-WR-TIMEZONE:Asia/Bangkok
+BEGIN:VTIMEZONE
+TZID:Asia/Bangkok
+X-LIC-LOCATION:Asia/Bangkok
+BEGIN:STANDARD
+TZOFFSETFROM:+0700
+TZOFFSETTO:+0700
+TZNAME:+07
+DTSTART:19700101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:psu-class-322-101-01-d0-s540-0-0@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20261116T090000
+DTEND;TZID=Asia/Bangkok:20261116T105000
+RRULE:FREQ=WEEKLY;UNTIL=20270305T235959Z
+SUMMARY:[322-101] แคลคูลัส 1 (Sec 01)
+LOCATION:L2
+DESCRIPTION:วิชา: 322-101 แคลคูลัส 1\nSection: 01\n
+ อาจารย์: ผศ.ดร.สมชาย ใจดี\nก
+ ลุ่มผู้เรียน: นักศึกษาทั่ว
+ ไป
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:ใกล้ถึงเวลาเรียน 322-101 (L2)
+TRIGGER:-PT15M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-class-322-101-01-d2-s540-0-1@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20261118T090000
+DTEND;TZID=Asia/Bangkok:20261118T105000
+RRULE:FREQ=WEEKLY;UNTIL=20270305T235959Z
+SUMMARY:[322-101] แคลคูลัส 1 (Sec 01)
+LOCATION:L2
+DESCRIPTION:วิชา: 322-101 แคลคูลัส 1\nSection: 01\n
+ อาจารย์: ผศ.ดร.สมชาย ใจดี\nก
+ ลุ่มผู้เรียน: นักศึกษาทั่ว
+ ไป
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:ใกล้ถึงเวลาเรียน 322-101 (L2)
+TRIGGER:-PT15M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-exam-midterm-322-101-01-0@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20270110T090000
+DTEND;TZID=Asia/Bangkok:20270110T120000
+SUMMARY:[สอบกลางภาค] 322-101 แคลคูลัส 1
+  (Sec 01)
+LOCATION:L2
+DESCRIPTION:สอบกลางภาค: 322-101 แคลคูลั
+ ส 1\nSection: 01\nเวลา: 10 ม.ค. 2570 09:00–12:00\nอา
+ จารย์: ผศ.ดร.สมชาย ใจดี
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:พรุ่งนี้มีสอบกลางภาค: 3
+ 22-101 แคลคูลัส 1
+TRIGGER:-P1D
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-exam-final-322-101-01-0@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20270305T090000
+DTEND;TZID=Asia/Bangkok:20270305T120000
+SUMMARY:[สอบปลายภาค] 322-101 แคลคูลัส 1
+  (Sec 01)
+LOCATION:L2
+DESCRIPTION:สอบปลายภาค: 322-101 แคลคูลั
+ ส 1\nSection: 01\nเวลา: 05 มี.ค. 2570 09:00–12:00\nอ
+ าจารย์: ผศ.ดร.สมชาย ใจดี
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:พรุ่งนี้มีสอบปลายภาค: 3
+ 22-101 แคลคูลัส 1
+TRIGGER:-P1D
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-class-322-102-03-d4-s780-1-0@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20261120T130000
+DTEND;TZID=Asia/Bangkok:20261120T155000
+RRULE:FREQ=WEEKLY;UNTIL=20270305T235959Z
+SUMMARY:[322-102] แคลคูลัส 2 (Sec 03)
+LOCATION:CS204
+DESCRIPTION:วิชา: 322-102 แคลคูลัส 2\nSection: 03\n
+ อาจารย์: อ.ดร.ณัฐพงศ์ รักเรี
+ ยน\nกลุ่มผู้เรียน: นักศึกษา
+ ทั่วไป
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:ใกล้ถึงเวลาเรียน 322-102 (CS204
+ )
+TRIGGER:-PT15M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-exam-midterm-322-102-03-1@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20270112T130000
+DTEND;TZID=Asia/Bangkok:20270112T160000
+SUMMARY:[สอบกลางภาค] 322-102 แคลคูลัส 2
+  (Sec 03)
+LOCATION:CS204
+DESCRIPTION:สอบกลางภาค: 322-102 แคลคูลั
+ ส 2\nSection: 03\nเวลา: 12 ม.ค. 2570 13:00–16:00\nอา
+ จารย์: อ.ดร.ณัฐพงศ์ รักเรียน
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:พรุ่งนี้มีสอบกลางภาค: 3
+ 22-102 แคลคูลัส 2
+TRIGGER:-P1D
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-exam-final-322-102-03-1@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20270310T090000
+DTEND;TZID=Asia/Bangkok:20270310T120000
+SUMMARY:[สอบปลายภาค] 322-102 แคลคูลัส 2
+  (Sec 03)
+LOCATION:CS204
+DESCRIPTION:สอบปลายภาค: 322-102 แคลคูลั
+ ส 2\nSection: 03\nเวลา: 10 มี.ค. 2570 09:00–12:00\nอ
+ าจารย์: อ.ดร.ณัฐพงศ์ รักเรีย
+ น
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:พรุ่งนี้มีสอบปลายภาค: 3
+ 22-102 แคลคูลัส 2
+TRIGGER:-P1D
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-class-895-001-02-d2-s780-2-0@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20261118T130000
+DTEND;TZID=Asia/Bangkok:20261118T145000
+RRULE:FREQ=WEEKLY;UNTIL=20270305T235959Z
+SUMMARY:[895-001] พลเมืองที่ดี (Sec 02)
+LOCATION:ONLINE (Zoom / LMS)
+DESCRIPTION:วิชา: 895-001 พลเมืองที่ดี\nSec
+ tion: 02\nอาจารย์: อ.ปิยะ พัฒนากูล
+ \nกลุ่มผู้เรียน: นักศึกษา
+ ทั่วไปทุกคณะ
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:ใกล้ถึงเวลาเรียน 895-001 (ONLIN
+ E (Zoom / LMS))
+TRIGGER:-PT15M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:psu-exam-final-895-001-02-2@psu-timetable.local
+DTSTAMP:20261123T164847Z
+DTSTART;TZID=Asia/Bangkok:20270312T090000
+DTEND;TZID=Asia/Bangkok:20270312T110000
+SUMMARY:[สอบปลายภาค] 895-001 พลเมือง
+ ที่ดี (Sec 02)
+LOCATION:ONLINE (Zoom / LMS)
+DESCRIPTION:สอบปลายภาค: 895-001 พลเมือง
+ ที่ดี\nSection: 02\nเวลา: 12 มี.ค. 2570 09:00–11
+ :00\nอาจารย์: อ.ปิยะ พัฒนากูล
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:พรุ่งนี้มีสอบปลายภาค: 8
+ 95-001 พลเมืองที่ดี
+TRIGGER:-P1D
+END:VALARM
+END:VEVENT
+END:VCALENDAR
