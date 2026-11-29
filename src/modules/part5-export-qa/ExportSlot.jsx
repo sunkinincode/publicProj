@@ -1,18 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CLASS_ALARM_OPTIONS,
   DEFAULT_SEMESTER_END,
   DEFAULT_SEMESTER_START,
   downloadIcsFile,
+  EXAM_ALARM_OPTIONS,
   generateIcsContent,
 } from './icsGenerator';
-import { exportTimetablePng } from './pngExporter';
+import { exportTimetablePng, PNG_PRESETS } from './pngExporter';
 import sampleIcsRaw from './sample-schedule.ics?raw';
 import './exportSlot.css';
 
+const PRESET_LIST = [
+  PNG_PRESETS.desktop,
+  PNG_PRESETS['ipad-landscape'],
+  PNG_PRESETS['ipad-portrait'],
+  PNG_PRESETS.mobile,
+];
+
 /**
  * โมดูลส่วนที่ 5 (คนที่ 5 - Export & QA Lead):
- * - ปุ่มส่งออกปฏิทินมือถือ (.ics) พร้อมวันเปิด–ปิดเทอมและการแจ้งเตือน
- * - ปุ่มบันทึกรูปภาพตารางเรียน PNG ความคมชัดสูง (แนวนอน / แนวตั้ง 9:16)
+ * - ปุ่มส่งออกปฏิทินมือถือ (.ics) พร้อมวันเปิด–ปิดเทอมและการแจ้งเตือนแบบกำหนดเองได้
+ * - ปุ่มบันทึกรูปภาพตารางเรียน PNG ความคมชัดสูง (16:9 คอม, iPad 4:3, iPad 3:4, มือถือ 9:16)
  * - ปุ่มดาวน์โหลดไฟล์ตัวอย่าง .ics สำหรับทดสอบในวันประชุม M1
  */
 export function ExportSlot({ enrolledCourses = [] }) {
@@ -23,7 +32,9 @@ export function ExportSlot({ enrolledCourses = [] }) {
   const [semesterEnd, setSemesterEnd] = useState(DEFAULT_SEMESTER_END);
   const [includeClasses, setIncludeClasses] = useState(true);
   const [includeExams, setIncludeExams] = useState(true);
-  const [isExportingPng, setIsExportingPng] = useState(false);
+  const [classAlarmMinutes, setClassAlarmMinutes] = useState(15);
+  const [examAlarmDaysList, setExamAlarmDaysList] = useState([1]);
+  const [exportingPreset, setExportingPreset] = useState(null);
   const [status, setStatus] = useState(null); // { type: 'ok' | 'error', text: string }
 
   const wrapRef = useRef(null);
@@ -64,6 +75,16 @@ export function ExportSlot({ enrolledCourses = [] }) {
     };
   }, [isOpen]);
 
+  function toggleExamAlarmDay(days) {
+    setExamAlarmDaysList((prev) => {
+      if (prev.includes(days)) {
+        return prev.filter((item) => item !== days);
+      }
+      return [...prev, days].sort((a, b) => a - b);
+    });
+    setStatus(null);
+  }
+
   function handleDownloadIcs() {
     if (courses.length === 0) {
       setStatus({ type: 'error', text: 'กรุณาเลือกรายวิชาอย่างน้อย 1 วิชาก่อนส่งออก' });
@@ -80,8 +101,8 @@ export function ExportSlot({ enrolledCourses = [] }) {
         semesterEnd,
         includeClasses,
         includeExams,
-        classAlarmMinutes: 15,
-        examAlarmDays: 1,
+        classAlarmMinutes,
+        examAlarmDaysList,
       });
       downloadIcsFile(content, 'psu-schedule.ics');
       setStatus({
@@ -108,13 +129,13 @@ export function ExportSlot({ enrolledCourses = [] }) {
     }
   }
 
-  async function handleExportPng(orientation) {
-    if (courses.length === 0 || isExportingPng) return;
+  async function handleExportPng(presetId) {
+    if (courses.length === 0 || exportingPreset) return;
 
-    setIsExportingPng(true);
+    setExportingPreset(presetId);
     setStatus(null);
     try {
-      const result = await exportTimetablePng(courses, { orientation });
+      const result = await exportTimetablePng(courses, { preset: presetId });
       setStatus({
         type: 'ok',
         text: `บันทึกรูปภาพ ${result.filename} (${result.width}×${result.height}px) เรียบร้อยแล้ว`,
@@ -125,11 +146,12 @@ export function ExportSlot({ enrolledCourses = [] }) {
         text: err?.message || 'ไม่สามารถบันทึกรูปภาพ PNG ได้',
       });
     } finally {
-      setIsExportingPng(false);
+      setExportingPreset(null);
     }
   }
 
   const dateInvalid = Boolean(semesterStart && semesterEnd && semesterEnd < semesterStart);
+  const isExportingPng = Boolean(exportingPreset);
 
   return (
     <div className="m5-export-wrap" ref={wrapRef}>
@@ -218,22 +240,66 @@ export function ExportSlot({ enrolledCourses = [] }) {
             </div>
 
             <div className="m5-check-list">
-              <label className="m5-check-label">
-                <input
-                  type="checkbox"
-                  checked={includeClasses}
-                  onChange={(e) => setIncludeClasses(e.target.checked)}
-                />
-                <span>คาบเรียนรายสัปดาห์ (แจ้งเตือน 15 นาที)</span>
-              </label>
+              <div className="m5-check-row">
+                <label className="m5-check-label">
+                  <input
+                    type="checkbox"
+                    checked={includeClasses}
+                    onChange={(e) => setIncludeClasses(e.target.checked)}
+                  />
+                  <span>คาบเรียนรายสัปดาห์</span>
+                </label>
+                <select
+                  className="m5-select"
+                  aria-label="แจ้งเตือนคาบเรียนรายสัปดาห์"
+                  value={classAlarmMinutes}
+                  disabled={!includeClasses}
+                  onChange={(e) => {
+                    setClassAlarmMinutes(Number(e.target.value));
+                    setStatus(null);
+                  }}
+                >
+                  {CLASS_ALARM_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <label className="m5-check-label">
                 <input
                   type="checkbox"
                   checked={includeExams}
                   onChange={(e) => setIncludeExams(e.target.checked)}
                 />
-                <span>วันสอบ Midterm / Final (แจ้งเตือน 1 วัน)</span>
+                <span>วันสอบ Midterm / Final</span>
               </label>
+
+              <div className="m5-exam-alarm-box">
+                <span className="m5-exam-alarm-hint">
+                  {examAlarmDaysList.length > 0
+                    ? `แจ้งเตือนล่วงหน้า (${examAlarmDaysList.length} ช่วง):`
+                    : 'ไม่แจ้งเตือนวันสอบ'}
+                </span>
+                <div className="m5-chip-group" role="group" aria-label="เลือกวันแจ้งเตือนสอบล่วงหน้า">
+                  {EXAM_ALARM_OPTIONS.map((opt) => {
+                    const isSelected = examAlarmDaysList.includes(opt.days);
+                    return (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        className={`m5-chip${isSelected ? ' is-active' : ''}`}
+                        aria-pressed={isSelected}
+                        disabled={!includeExams}
+                        onClick={() => toggleExamAlarmDay(opt.days)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {dateInvalid && (
@@ -263,30 +329,26 @@ export function ExportSlot({ enrolledCourses = [] }) {
 
           <div className="m5-divider" />
 
-          {/* ส่วนที่ 2: บันทึกรูปภาพตารางเรียน (PNG) */}
+          {/* ส่วนที่ 2: บันทึกรูปภาพตารางเรียน (PNG 4 ขนาด) */}
           <div className="m5-section">
             <h4 className="m5-section-title">
               <span>2. รูปภาพตารางเรียน</span>
               <span className="m5-tag">PNG · 2x HD</span>
             </h4>
 
-            <div className="m5-btn-row">
-              <button
-                type="button"
-                className="m5-btn-secondary"
-                disabled={courses.length === 0 || isExportingPng}
-                onClick={() => handleExportPng('landscape')}
-              >
-                {isExportingPng ? 'กำลังสร้าง...' : 'แนวนอน (Desktop)'}
-              </button>
-              <button
-                type="button"
-                className="m5-btn-secondary"
-                disabled={courses.length === 0 || isExportingPng}
-                onClick={() => handleExportPng('portrait')}
-              >
-                {isExportingPng ? 'กำลังสร้าง...' : 'แนวตั้ง 9:16 (มือถือ)'}
-              </button>
+            <div className="m5-btn-grid-2x2">
+              {PRESET_LIST.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="m5-btn-secondary m5-btn-preset"
+                  disabled={courses.length === 0 || isExportingPng}
+                  onClick={() => handleExportPng(preset.id)}
+                  title={`${preset.label} (${preset.width * 2}×${preset.height * 2}px)`}
+                >
+                  {exportingPreset === preset.id ? 'กำลังสร้าง...' : preset.label}
+                </button>
+              ))}
             </div>
           </div>
 

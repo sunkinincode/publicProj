@@ -6,6 +6,23 @@
 export const DEFAULT_SEMESTER_START = '2026-11-16';
 export const DEFAULT_SEMESTER_END = '2027-03-05';
 
+export const CLASS_ALARM_OPTIONS = [
+  { value: 0, label: 'ไม่แจ้งเตือน' },
+  { value: 5, label: 'ก่อนเรียน 5 นาที' },
+  { value: 10, label: 'ก่อนเรียน 10 นาที' },
+  { value: 15, label: 'ก่อนเรียน 15 นาที' },
+  { value: 30, label: 'ก่อนเรียน 30 นาที' },
+  { value: 60, label: 'ก่อนเรียน 1 ชั่วโมง' },
+];
+
+export const EXAM_ALARM_OPTIONS = [
+  { days: 1, label: '1 วัน' },
+  { days: 3, label: '3 วัน' },
+  { days: 5, label: '5 วัน' },
+  { days: 7, label: '1 สัปดาห์' },
+  { days: 14, label: '2 สัปดาห์' },
+];
+
 const THAI_MONTHS = {
   'ม.ค.': 1,
   'ก.พ.': 2,
@@ -85,6 +102,26 @@ export function parseThaiExamDateTime(examStr) {
   }
 
   return { year, month, day, startHour, startMin, endHour, endMin };
+}
+
+/**
+ * แปลงข้อความวันสอบที่อาจมีหลายช่วงเวลาคั่นด้วยเครื่องหมายจุลภาค (,)
+ * เช่น "12 ม.ค. 2570 13:30–14:30, 12 ม.ค. 2570 09:00–10:00"
+ */
+export function parseThaiExamDateTimes(examStr) {
+  if (typeof examStr !== 'string') return [];
+  const trimmed = examStr.trim();
+  if (!trimmed || trimmed === '-') return [];
+
+  return trimmed
+    .split(',')
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .map((segment) => {
+      const parsed = parseThaiExamDateTime(segment);
+      return parsed ? { ...parsed, raw: segment } : null;
+    })
+    .filter(Boolean);
 }
 
 function parseIsoDate(dateStr) {
@@ -203,6 +240,51 @@ function sanitizeUidToken(value) {
 }
 
 /**
+ * ควบคุมเวลาแจ้งเตือนคาบเรียนให้อยู่ในช่วง 0–120 นาที (0 = ปิดแจ้งเตือน)
+ */
+export function normalizeClassAlarmMinutes(value) {
+  if (value === undefined || value === null || value === '') return 15;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 15;
+  return Math.min(120, Math.max(0, Math.floor(num)));
+}
+
+/**
+ * ควบคุมรายการแจ้งเตือนวันสอบล่วงหน้าให้อยู่ในช่วง 1–30 วัน เรียงจากน้อยไปมากและไม่ซ้ำ
+ */
+export function normalizeExamAlarmDaysList(examAlarmDaysList, examAlarmDays = 1) {
+  if (Array.isArray(examAlarmDaysList)) {
+    const valid = new Set();
+    examAlarmDaysList.forEach((item) => {
+      const n = Math.floor(Number(item));
+      if (Number.isFinite(n) && n >= 1 && n <= 30) {
+        valid.add(n);
+      }
+    });
+    return Array.from(valid).sort((a, b) => a - b);
+  }
+  const legacy = Math.floor(Number(examAlarmDays));
+  return Number.isFinite(legacy) && legacy >= 1 && legacy <= 30 ? [legacy] : [];
+}
+
+function formatClassAlarmText(minutes, code, room) {
+  if (minutes === 60) {
+    return `อีก 1 ชั่วโมงจะถึงเวลาเรียน ${code} (${room})`;
+  }
+  return `อีก ${minutes} นาทีจะถึงเวลาเรียน ${code} (${room})`;
+}
+
+function formatExamAlarmText(days, label, code, nameTh, partSuffix) {
+  if (days === 1) {
+    return `พรุ่งนี้มี${label}: ${code} ${nameTh}${partSuffix}`;
+  }
+  if (days % 7 === 0) {
+    return `อีก ${days / 7} สัปดาห์จะมี${label}: ${code} ${nameTh}${partSuffix}`;
+  }
+  return `อีก ${days} วันจะมี${label}: ${code} ${nameTh}${partSuffix}`;
+}
+
+/**
  * สร้างเนื้อหาไฟล์ .ics จากรายวิชาที่ลงทะเบียน
  */
 export function generateIcsContent(enrolledCourses = [], options = {}) {
@@ -213,8 +295,12 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
     includeExams = true,
     classAlarmMinutes = 15,
     examAlarmDays = 1,
+    examAlarmDaysList,
     calendarName = 'ตารางเรียน ม.อ.',
   } = options;
+
+  const safeClassMins = normalizeClassAlarmMinutes(classAlarmMinutes);
+  const safeExamDays = normalizeExamAlarmDaysList(examAlarmDaysList, examAlarmDays);
 
   const parsedStart = parseIsoDate(semesterStart);
   const parsedEnd = parseIsoDate(semesterEnd);
@@ -296,8 +382,12 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
         lines.push(`SUMMARY:${escapeIcsText(summary)}`);
         lines.push(`LOCATION:${escapeIcsText(room)}`);
         lines.push(`DESCRIPTION:${escapeIcsText(desc)}`);
-        if (classAlarmMinutes > 0) {
-          pushEventAlarm(lines, `-PT${classAlarmMinutes}M`, `ใกล้ถึงเวลาเรียน ${code} (${room})`);
+        if (safeClassMins > 0) {
+          pushEventAlarm(
+            lines,
+            `-PT${safeClassMins}M`,
+            formatClassAlarmText(safeClassMins, code, room)
+          );
         }
         lines.push('END:VEVENT');
       });
@@ -310,29 +400,37 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
       ];
 
       exams.forEach(({ type, label, raw }) => {
-        const parsedExam = parseThaiExamDateTime(raw);
-        if (!parsedExam) return;
+        const parsedExams = parseThaiExamDateTimes(raw);
+        if (parsedExams.length === 0) return;
 
-        const summary = `[${label}] ${code} ${nameTh} (Sec ${sec})`;
-        const desc = `${label}: ${code} ${nameTh}\nSection: ${sec}\nเวลา: ${raw}\nอาจารย์: ${instructors}`;
-        const uid = `psu-exam-${type}-${sanitizeUidToken(code)}-${sanitizeUidToken(sec)}-${courseIdx}@psu-timetable.local`;
+        parsedExams.forEach((parsedExam, examIdx) => {
+          const partSuffix =
+            parsedExams.length > 1 ? ` (ช่วงที่ ${examIdx + 1}/${parsedExams.length})` : '';
+          const summary = `[${label}] ${code} ${nameTh} (Sec ${sec})${partSuffix}`;
+          const desc = `${label}: ${code} ${nameTh}\nSection: ${sec}\nเวลา: ${parsedExam.raw}\nอาจารย์: ${instructors}`;
+          const uid = `psu-exam-${type}-${sanitizeUidToken(code)}-${sanitizeUidToken(sec)}-${courseIdx}-${examIdx}@psu-timetable.local`;
 
-        lines.push('BEGIN:VEVENT');
-        lines.push(`UID:${uid}`);
-        lines.push(`DTSTAMP:${dtStamp}`);
-        lines.push(
-          `DTSTART;TZID=Asia/Bangkok:${formatDateTimeLocal(parsedExam.year, parsedExam.month, parsedExam.day, parsedExam.startHour, parsedExam.startMin)}`
-        );
-        lines.push(
-          `DTEND;TZID=Asia/Bangkok:${formatDateTimeLocal(parsedExam.year, parsedExam.month, parsedExam.day, parsedExam.endHour, parsedExam.endMin)}`
-        );
-        lines.push(`SUMMARY:${escapeIcsText(summary)}`);
-        lines.push(`LOCATION:${escapeIcsText(room)}`);
-        lines.push(`DESCRIPTION:${escapeIcsText(desc)}`);
-        if (examAlarmDays > 0) {
-          pushEventAlarm(lines, `-P${examAlarmDays}D`, `พรุ่งนี้มี${label}: ${code} ${nameTh}`);
-        }
-        lines.push('END:VEVENT');
+          lines.push('BEGIN:VEVENT');
+          lines.push(`UID:${uid}`);
+          lines.push(`DTSTAMP:${dtStamp}`);
+          lines.push(
+            `DTSTART;TZID=Asia/Bangkok:${formatDateTimeLocal(parsedExam.year, parsedExam.month, parsedExam.day, parsedExam.startHour, parsedExam.startMin)}`
+          );
+          lines.push(
+            `DTEND;TZID=Asia/Bangkok:${formatDateTimeLocal(parsedExam.year, parsedExam.month, parsedExam.day, parsedExam.endHour, parsedExam.endMin)}`
+          );
+          lines.push(`SUMMARY:${escapeIcsText(summary)}`);
+          lines.push(`LOCATION:${escapeIcsText(room)}`);
+          lines.push(`DESCRIPTION:${escapeIcsText(desc)}`);
+          safeExamDays.forEach((days) => {
+            pushEventAlarm(
+              lines,
+              `-P${days}D`,
+              formatExamAlarmText(days, label, code, nameTh, partSuffix)
+            );
+          });
+          lines.push('END:VEVENT');
+        });
       });
     }
   });
