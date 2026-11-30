@@ -12,3 +12,6 @@ dist-ssr
 *.local
 .DS_Store
 Thumbs.db
+
+# Vercel Local Link
+.vercel
