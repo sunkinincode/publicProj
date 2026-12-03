@@ -1,5 +1,32 @@
-export const CREDIT_MIN = 9;
+export const CREDIT_MIN = 18;
 export const CREDIT_MAX = 22;
+
+const THAI_MONTH_MAP = {
+  'ม.ค.': 1,
+  'ก.พ.': 2,
+  'มี.ค.': 3,
+  'เม.ย.': 4,
+  'พ.ค.': 5,
+  'มิ.ย.': 6,
+  'ก.ค.': 7,
+  'ส.ค.': 8,
+  'ก.ย.': 9,
+  'ต.ค.': 10,
+  'พ.ย.': 11,
+  'ธ.ค.': 12,
+};
+
+const THAI_DATE_RE = /^(\d{1,2})\s+([^\s\d]+)\s+(\d{2,4})$/;
+
+export const ALL_DAYS = [
+  { id: 0, nameTh: 'จันทร์', shortTh: 'จ.' },
+  { id: 1, nameTh: 'อังคาร', shortTh: 'อ.' },
+  { id: 2, nameTh: 'พุธ', shortTh: 'พ.' },
+  { id: 3, nameTh: 'พฤหัสบดี', shortTh: 'พฤ.' },
+  { id: 4, nameTh: 'ศุกร์', shortTh: 'ศ.' },
+  { id: 5, nameTh: 'เสาร์', shortTh: 'ส.' },
+  { id: 6, nameTh: 'อาทิตย์', shortTh: 'อา.' },
+];
 
 const EXAM_WINDOW_RE = /^(.+?)\s+(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})$/;
 
@@ -40,7 +67,7 @@ export function toEnrolledCourse(subject, section) {
 }
 
 /**
- * สรุปจำนวนหน่วยกิตรวมและสถานะเกณฑ์ลงทะเบียน (9–22 หน่วยกิต)
+ * สรุปจำนวนหน่วยกิตรวมของรายวิชาในตาราง (อิสระ ไม่จำกัดขั้นต่ำหรือเพดานสูงสุด)
  */
 export function getCreditSummary(enrolledCourses = []) {
   const totalCredits = (enrolledCourses || []).reduce(
@@ -56,26 +83,10 @@ export function getCreditSummary(enrolledCourses = []) {
     };
   }
 
-  if (totalCredits < CREDIT_MIN) {
-    return {
-      totalCredits,
-      status: 'low',
-      message: `หน่วยกิตรวม ${totalCredits} หน่วยกิต — ต่ำกว่าเกณฑ์ขั้นต่ำ (${CREDIT_MIN} หน่วยกิต)`,
-    };
-  }
-
-  if (totalCredits > CREDIT_MAX) {
-    return {
-      totalCredits,
-      status: 'high',
-      message: `หน่วยกิตรวม ${totalCredits} หน่วยกิต — เกินเกณฑ์สูงสุด (${CREDIT_MAX} หน่วยกิต)`,
-    };
-  }
-
   return {
     totalCredits,
     status: 'ok',
-    message: `หน่วยกิตรวม ${totalCredits} หน่วยกิต (อยู่ในเกณฑ์ ${CREDIT_MIN}–${CREDIT_MAX} หน่วยกิต)`,
+    message: `หน่วยกิตรวม ${totalCredits} หน่วยกิต`,
   };
 }
 
@@ -113,6 +124,25 @@ export function parseExamWindow(examText) {
   };
 }
 
+/**
+ * แปลงข้อความวัน-เวลาสอบที่อาจมีหลายช่วงคั่นด้วยเครื่องหมายจุลภาค (,) เป็นอาร์เรย์ของช่วงเวลา
+ */
+export function parseExamWindows(examText) {
+  if (!examText || typeof examText !== 'string') {
+    return [];
+  }
+
+  const trimmed = examText.trim();
+  if (!trimmed || trimmed === '-') {
+    return [];
+  }
+
+  return trimmed
+    .split(',')
+    .map((part) => parseExamWindow(part))
+    .filter(Boolean);
+}
+
 function sectionsHaveClassClash(sectionA, sectionB) {
   const slotsA = sectionA?.slots || [];
   const slotsB = sectionB?.slots || [];
@@ -129,16 +159,18 @@ function sectionsHaveClassClash(sectionA, sectionB) {
 
 function sectionsHaveExamClash(sectionA, sectionB) {
   for (const type of ['midterm', 'final']) {
-    const windowA = parseExamWindow(sectionA?.[type]);
-    const windowB = parseExamWindow(sectionB?.[type]);
-    if (
-      windowA &&
-      windowB &&
-      windowA.dateKey === windowB.dateKey &&
-      windowA.start < windowB.end &&
-      windowB.start < windowA.end
-    ) {
-      return true;
+    const windowsA = parseExamWindows(sectionA?.[type]);
+    const windowsB = parseExamWindows(sectionB?.[type]);
+    for (const windowA of windowsA) {
+      for (const windowB of windowsB) {
+        if (
+          windowA.dateKey === windowB.dateKey &&
+          windowA.start < windowB.end &&
+          windowB.start < windowA.end
+        ) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -209,7 +241,7 @@ export function detectClassClashes(enrolledCourses = []) {
 }
 
 /**
- * ตรวจจับวัน-เวลาสอบ Midterm และ Final ที่ชนกัน
+ * ตรวจจับวัน-เวลาสอบ Midterm และ Final ที่ชนกัน (รองรับวันสอบหลายช่วงคั่นด้วย ,)
  */
 export function detectExamClashes(enrolledCourses = []) {
   const courses = enrolledCourses || [];
@@ -218,12 +250,13 @@ export function detectExamClashes(enrolledCourses = []) {
     { type: 'final', typeLabel: 'สอบปลายภาค (Final)' },
   ];
   const examClashes = [];
+  const seenClashes = new Set();
 
   for (const { type, typeLabel } of examTypes) {
     for (let i = 0; i < courses.length; i += 1) {
       const courseA = courses[i];
-      const windowA = parseExamWindow(courseA?.section?.[type]);
-      if (!windowA) {
+      const windowsA = parseExamWindows(courseA?.section?.[type]);
+      if (windowsA.length === 0) {
         continue;
       }
 
@@ -233,31 +266,208 @@ export function detectExamClashes(enrolledCourses = []) {
           continue;
         }
 
-        const windowB = parseExamWindow(courseB?.section?.[type]);
-        if (!windowB || windowA.dateKey !== windowB.dateKey) {
+        const windowsB = parseExamWindows(courseB?.section?.[type]);
+        if (windowsB.length === 0) {
           continue;
         }
 
-        const overlaps = windowA.start < windowB.end && windowB.start < windowA.end;
-        if (!overlaps) {
-          continue;
-        }
+        const [firstId, secondId] =
+          String(courseA.subjectId) < String(courseB.subjectId)
+            ? [courseA.subjectId, courseB.subjectId]
+            : [courseB.subjectId, courseA.subjectId];
 
-        examClashes.push({
-          id: `${type}-${courseA.subjectId}-${courseB.subjectId}`,
-          type,
-          typeLabel,
-          dateKey: windowA.dateKey,
-          courseA: toCourseRef(courseA),
-          courseB: toCourseRef(courseB),
-          timeA: formatRange(windowA.start, windowA.end),
-          timeB: formatRange(windowB.start, windowB.end),
-        });
+        for (const windowA of windowsA) {
+          for (const windowB of windowsB) {
+            if (windowA.dateKey !== windowB.dateKey) {
+              continue;
+            }
+
+            const overlaps = windowA.start < windowB.end && windowB.start < windowA.end;
+            if (!overlaps) {
+              continue;
+            }
+
+            const dedupKey = `${type}-${firstId}-${secondId}-${windowA.dateKey}`;
+            if (seenClashes.has(dedupKey)) {
+              continue;
+            }
+            seenClashes.add(dedupKey);
+
+            examClashes.push({
+              id: dedupKey,
+              type,
+              typeLabel,
+              dateKey: windowA.dateKey,
+              courseA: toCourseRef(courseA),
+              courseB: toCourseRef(courseB),
+              timeA: formatRange(windowA.start, windowA.end),
+              timeB: formatRange(windowB.start, windowB.end),
+            });
+          }
+        }
       }
     }
   }
 
   return examClashes;
+}
+
+function parseThaiDateSortKey(dateKey) {
+  if (!dateKey || typeof dateKey !== 'string') {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const match = dateKey.trim().match(THAI_DATE_RE);
+  if (!match) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const day = Number(match[1]);
+  const month = THAI_MONTH_MAP[match[2]];
+  const yearRaw = Number(match[3]);
+  const year = yearRaw < 100 ? 2500 + yearRaw : yearRaw;
+
+  if (!month || Number.isNaN(day) || day < 1 || day > 31 || year < 2400) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return year * 10000 + month * 100 + day;
+}
+
+/**
+ * สรุปตารางวันสอบ Midterm และ Final เรียงตามวัน-เวลา พร้อมสถานะชนวันสอบ
+ */
+export function buildExamSchedule(enrolledCourses = []) {
+  const courses = enrolledCourses || [];
+  const byType = { midterm: [], final: [] };
+  let unscheduledCount = 0;
+
+  for (const course of courses) {
+    const midtermWindows = parseExamWindows(course?.section?.midterm);
+    const finalWindows = parseExamWindows(course?.section?.final);
+
+    if (midtermWindows.length === 0 && finalWindows.length === 0) {
+      unscheduledCount += 1;
+    }
+
+    const groups = [
+      { type: 'midterm', windows: midtermWindows },
+      { type: 'final', windows: finalWindows },
+    ];
+
+    for (const { type, windows } of groups) {
+      windows.forEach((win, idx) => {
+        byType[type].push({
+          id: `${type}-${course.subjectId}-${course.sec}-${idx}`,
+          type,
+          subjectId: course.subjectId,
+          code: course.code,
+          nameTh: course.nameTh,
+          sec: course.sec,
+          dateKey: win.dateKey,
+          timeText: formatRange(win.start, win.end),
+          start: win.start,
+          end: win.end,
+          dateSortKey: parseThaiDateSortKey(win.dateKey),
+          isClash: false,
+        });
+      });
+    }
+  }
+
+  for (const type of ['midterm', 'final']) {
+    const list = byType[type];
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      for (let j = i + 1; j < list.length; j += 1) {
+        const other = list[j];
+        if (
+          entry.subjectId !== other.subjectId &&
+          entry.dateKey === other.dateKey &&
+          entry.start < other.end &&
+          other.start < entry.end
+        ) {
+          entry.isClash = true;
+          other.isClash = true;
+        }
+      }
+    }
+
+    list.sort((a, b) => {
+      if (a.dateSortKey !== b.dateSortKey) {
+        return a.dateSortKey - b.dateSortKey;
+      }
+      const dateCmp = a.dateKey.localeCompare(b.dateKey, 'th');
+      if (dateCmp !== 0) {
+        return dateCmp;
+      }
+      if (a.start !== b.start) {
+        return a.start - b.start;
+      }
+      if (a.end !== b.end) {
+        return a.end - b.end;
+      }
+      return String(a.code).localeCompare(String(b.code));
+    });
+  }
+
+  return {
+    midterm: byType.midterm,
+    final: byType.final,
+    totalEntries: byType.midterm.length + byType.final.length,
+    unscheduledCount,
+  };
+}
+
+/**
+ * คำนวณแถววันและช่วงชั่วโมงของตารางตามรายวิชาที่เลือก (ปกติ จ.–ศ. 08:00–20:00 และขยายเมื่อมี ส./อา. หรือนอกเวลา)
+ */
+export function computeVisibleGridConfig(enrolledCourses = [], alternativeSections = []) {
+  let hasSat = false;
+  let hasSun = false;
+  let minStart = 8 * 60;
+  let maxEnd = 21 * 60;
+
+  const inspectSlots = (slots = []) => {
+    for (const slot of slots) {
+      if (!slot) continue;
+      if (slot.day === 5) hasSat = true;
+      if (slot.day === 6) hasSun = true;
+      if (typeof slot.start === 'number' && !Number.isNaN(slot.start)) {
+        if (slot.start < minStart) minStart = slot.start;
+      }
+      if (typeof slot.end === 'number' && !Number.isNaN(slot.end)) {
+        if (slot.end > maxEnd) maxEnd = slot.end;
+      }
+    }
+  };
+
+  for (const course of enrolledCourses || []) {
+    inspectSlots(course?.section?.slots);
+  }
+  for (const alt of alternativeSections || []) {
+    inspectSlots(alt?.section?.slots || alt?.slots);
+  }
+
+  const visibleDays = ALL_DAYS.filter(
+    (d) => d.id <= 4 || (d.id === 5 && hasSat) || (d.id === 6 && hasSun)
+  );
+
+  const startHour = Math.max(0, Math.floor(minStart / 60));
+  const endHourExclusive = Math.min(24, Math.ceil(maxEnd / 60));
+  const visibleHours = [];
+  for (let h = startHour; h < endHourExclusive; h += 1) {
+    visibleHours.push(h);
+  }
+
+  const startMinute = startHour * 60;
+  const totalMinutes = Math.max(60, (endHourExclusive - startHour) * 60);
+
+  return {
+    visibleDays,
+    visibleHours,
+    startHour,
+    endHourExclusive,
+    startMinute,
+    totalMinutes,
+  };
 }
 
 /**
