@@ -69,6 +69,7 @@ export function usePointerSectionDrag({ onCommitSwitch }) {
   const longPressTimerRef = useRef(null);
   const animTimerRef = useRef(null);
   const cleanupListenersRef = useRef(null);
+  const suppressClickUntilRef = useRef(0);
 
   const clearTimers = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -170,6 +171,8 @@ export function usePointerSectionDrag({ onCommitSwitch }) {
         if (!wasActive) {
           return;
         }
+
+        suppressClickUntilRef.current = Date.now() + 260;
 
         const reduced = prefersReducedMotion();
 
@@ -357,8 +360,14 @@ export function usePointerSectionDrag({ onCommitSwitch }) {
     [clearTimers, detachSession]
   );
 
+  const shouldSuppressClick = useCallback(
+    () => Date.now() < suppressClickUntilRef.current,
+    []
+  );
+
   return {
     dragState,
     startPointerTracking,
+    shouldSuppressClick,
   };
 }
