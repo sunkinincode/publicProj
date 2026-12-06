@@ -217,6 +217,7 @@ function buildEnrolledCourseFromCatalog(subject, section) {
     creditNum: subject.creditNum,
     campus: subject.campus,
     prerequisites: subject.prerequisites,
+    url: subject.url,
     sec: section.sec,
     section,
   });
@@ -488,6 +489,74 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     },
     error: null,
   };
+}
+
+/**
+ * Decodes a shared plan URL against `subjects`, and if any courses are missing,
+ * loads remaining campuses in the active semester from `manifest` via `loadCampusCatalog`
+ * and re-decodes against the combined catalog.
+ *
+ * @param {string} [urlOrSearch]
+ * @param {{
+ *   subjects?: object[],
+ *   manifest?: object|null,
+ *   semesterId?: string,
+ *   loadCampusCatalog?: (filePath: string) => Promise<{ subjects?: object[] }>
+ * }} [options]
+ */
+export async function decodePlanFromUrlWithManifest(
+  urlOrSearch,
+  { subjects = [], manifest = null, semesterId = '2569-2', loadCampusCatalog } = {}
+) {
+  const initialResult = decodePlanFromUrl(urlOrSearch, subjects);
+  if (!initialResult.hasShareParam) {
+    return initialResult;
+  }
+
+  const hasMissingCourses =
+    (initialResult.data?.missingCourses?.length ?? 0) > 0 ||
+    (!initialResult.ok &&
+      typeof initialResult.error === 'string' &&
+      initialResult.error.includes('ไม่พบรายวิชาที่ตรงกับข้อมูลในระบบ'));
+
+  if (!hasMissingCourses || !manifest || !Array.isArray(manifest.semesters) || typeof loadCampusCatalog !== 'function') {
+    return initialResult;
+  }
+
+  const activeSem =
+    manifest.semesters.find((s) => s.id === semesterId) ||
+    manifest.semesters.find((s) => s.id === manifest.defaultSemester) ||
+    manifest.semesters[0];
+
+  if (!activeSem || !Array.isArray(activeSem.campuses) || activeSem.campuses.length === 0) {
+    return initialResult;
+  }
+
+  const settled = await Promise.allSettled(
+    activeSem.campuses.map((campus) => loadCampusCatalog(campus?.file))
+  );
+
+  const combinedById = new Map();
+  const addSubject = (subj, fallbackKey) => {
+    if (!subj || typeof subj !== 'object') return;
+    const key = typeof subj.id === 'string' && subj.id ? subj.id : fallbackKey;
+    if (!combinedById.has(key)) {
+      combinedById.set(key, subj);
+    }
+  };
+
+  if (Array.isArray(subjects)) {
+    subjects.forEach((subj, idx) => addSubject(subj, `initial-${idx}`));
+  }
+
+  settled.forEach((entry, cIdx) => {
+    if (entry.status !== 'fulfilled' || !Array.isArray(entry.value?.subjects)) {
+      return;
+    }
+    entry.value.subjects.forEach((subj, sIdx) => addSubject(subj, `campus-${cIdx}-${sIdx}`));
+  });
+
+  return decodePlanFromUrl(urlOrSearch, Array.from(combinedById.values()));
 }
 
 /**

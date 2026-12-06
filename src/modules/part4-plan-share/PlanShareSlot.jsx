@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { loadCampusCatalog } from '../../data/catalogLoader.js';
 import {
   comparePlansById,
   findCommonFreeSlots,
@@ -7,7 +8,7 @@ import {
 import {
   clearSavedShareBaseUrl,
   clearShareParamFromUrl,
-  decodePlanFromUrl,
+  decodePlanFromUrlWithManifest,
   encodePlanToUrl,
   getDefaultShareBaseUrl,
   loadSavedShareBaseUrl,
@@ -152,7 +153,14 @@ function buildWeeklyComparisonGrid(myPlan, friendPlan, days) {
  * - แถบสลับแผน A / B / C บน Topbar
  * - Popover 3 แท็บ: "แผนของฉัน" / "เทียบแผน" / "สำรองไฟล์"
  */
-export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
+export function PlanShareSlot({
+  enrolledCourses = [],
+  onReplaceSchedule,
+  subjects = [],
+  manifest = null,
+  semesterId = '2569-2',
+  loadingCampus = false,
+}) {
   const {
     planIds,
     activePlanId,
@@ -216,6 +224,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   const [receiverTargetId, setReceiverTargetId] = useState(activePlanId);
   const [applySharedName, setApplySharedName] = useState(true);
   const initialActivePlanRef = useRef(activePlanId);
+  const hasDecodedInitialShareRef = useRef(false);
 
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
@@ -229,16 +238,37 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
   }, [activePlanId]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
+    if (typeof window === 'undefined' || hasDecodedInitialShareRef.current) {
       return;
     }
-    const decoded = decodePlanFromUrl(window.location.href);
-    if (decoded.hasShareParam) {
-      setIncomingShare(decoded);
-      setReceiverTargetId(initialActivePlanRef.current);
-      setApplySharedName(true);
+    if (loadingCampus || !Array.isArray(subjects) || subjects.length === 0) {
+      return;
     }
-  }, []);
+
+    let cancelled = false;
+    const currentHref = window.location.href;
+
+    decodePlanFromUrlWithManifest(currentHref, {
+      subjects,
+      manifest,
+      semesterId,
+      loadCampusCatalog,
+    }).then((decoded) => {
+      if (cancelled) {
+        return;
+      }
+      hasDecodedInitialShareRef.current = true;
+      if (decoded.hasShareParam) {
+        setIncomingShare(decoded);
+        setReceiverTargetId(initialActivePlanRef.current);
+        setApplySharedName(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadingCampus, subjects, manifest, semesterId]);
 
   useEffect(
     () => () => {
@@ -473,7 +503,7 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
     }
   }
 
-  function handleLoadFriendShareLink(e) {
+  async function handleLoadFriendShareLink(e) {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault();
     }
@@ -483,7 +513,13 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
       return;
     }
 
-    const decoded = decodePlanFromUrl(trimmed);
+    setFriendLoadError('');
+    const decoded = await decodePlanFromUrlWithManifest(trimmed, {
+      subjects,
+      manifest,
+      semesterId,
+      loadCampusCatalog,
+    });
     if (!decoded.hasShareParam) {
       setFriendLoadError('ไม่พบพารามิเตอร์ ?sharePlan=... ในลิงก์ที่วาง');
       return;
@@ -1515,6 +1551,10 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                       </div>
                     </>
                   )}
+                  <div className="part4-pdpa-note" role="note">
+                    หมายเหตุ PDPA: ลิงก์และ QR Code เก็บเฉพาะรหัสวิชาและ Section เท่านั้น
+                    ไม่มีชื่อผู้สอนหรือข้อมูลส่วนบุคคล
+                  </div>
                 </div>
               )}
 
@@ -1595,6 +1635,10 @@ export function PlanShareSlot({ enrolledCourses = [], onReplaceSchedule }) {
                     >
                       เลือกไฟล์ .json เพื่อนำเข้า
                     </button>
+                  </div>
+                  <div className="part4-pdpa-note" role="note">
+                    หมายเหตุ PDPA: ไฟล์ JSON เก็บข้อมูลรายวิชาในเครื่องของคุณเท่านั้น
+                    และตัดข้อมูลส่วนบุคคล/รายชื่อผู้สอนออกอัตโนมัติ
                   </div>
                 </>
               )}

@@ -22,11 +22,7 @@ function matchesSearchQuery(subject, lowerQuery) {
   if (subject.faculty?.toLowerCase().includes(lowerQuery)) return true;
   if (subject.dept?.toLowerCase().includes(lowerQuery)) return true;
   if (subject.prerequisites?.some((req) => req.toLowerCase().includes(lowerQuery))) return true;
-  return Boolean(
-    subject.sections?.some((sec) =>
-      sec.instructors?.some((ins) => ins.toLowerCase().includes(lowerQuery))
-    )
-  );
+  return false;
 }
 
 /**
@@ -147,8 +143,8 @@ export function SearchSidebar({
             className="search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ค้นหารหัสวิชา ชื่อวิชา หรือผู้สอน..."
-            aria-label="ค้นหารหัสวิชา ชื่อวิชา หรือผู้สอน"
+            placeholder="ค้นหารหัสวิชา ชื่อวิชา หรือคณะ..."
+            aria-label="ค้นหารหัสวิชา ชื่อวิชา หรือคณะ"
           />
           {query && (
             <button
@@ -280,6 +276,10 @@ export function SearchSidebar({
               const hasPrereqCodes = Array.isArray(subj.prerequisites) && subj.prerequisites.length > 0;
               const hasPrereqTextOnly =
                 !hasPrereqCodes && subj.prerequisiteText && subj.prerequisiteText !== '-';
+              const safeSisUrl =
+                typeof subj.url === 'string' && subj.url.startsWith('https://sis.psu.ac.th/')
+                  ? subj.url
+                  : null;
 
               return (
                 <article
@@ -326,13 +326,22 @@ export function SearchSidebar({
                     </div>
                   )}
 
+                  {safeSisUrl && (
+                    <div className="course-sis-row">
+                      <a
+                        href={safeSisUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="course-sis-link"
+                      >
+                        ดูผู้สอน/รายละเอียดบน SIS ↗
+                      </a>
+                    </div>
+                  )}
+
                   <div className="sec-buttons">
                     {(subj.sections || []).map((section) => {
                       const isSelected = activeSec === section.sec;
-                      const instructorsText =
-                        section.instructors && section.instructors.length > 0
-                          ? section.instructors.join(', ')
-                          : '-';
 
                       return (
                         <button
@@ -342,7 +351,7 @@ export function SearchSidebar({
                           data-subject-code={subj.code}
                           data-sec={section.sec}
                           aria-pressed={isSelected}
-                          title={`${section.dayTime} | ห้อง: ${section.room} | ผู้สอน: ${instructorsText} | ผู้เรียน: ${section.group} | ${section.seats}`}
+                          title={`${section.dayTime} | ห้อง: ${section.room} | ผู้เรียน: ${section.group} | ${section.seats}`}
                           onClick={() => onToggleCourseSec(subj, section)}
                         >
                           <span className="sec-main">

@@ -25,6 +25,7 @@
 .filter-select:focus-visible,
 .mode-pill:focus-visible,
 .prereq-badge:focus-visible,
+.course-sis-link:focus-visible,
 .btn-sec:focus-visible,
 .btn-load-more:focus-visible,
 .btn-retry-load:focus-visible {
@@ -180,6 +181,25 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.course-sis-row {
+  display: flex;
+  align-items: center;
+  margin: 2px 0 3px;
+}
+
+.course-sis-link {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--p1-brand-text, var(--accent));
+  text-decoration: none;
+}
+
+.course-sis-link:hover {
+  text-decoration: underline;
 }
 
 .prereq-row {

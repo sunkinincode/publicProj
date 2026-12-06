@@ -132,6 +132,7 @@ function createInitialState() {
     bgError: '',
     bgPanelOpen: false,
     guideOpen: !hideGuide,
+    privacyOpen: false,
     hideGuideOnVisit: hideGuide,
     mobileTab: 'timetable', // 'timetable' | 'search'
   };
@@ -311,7 +312,7 @@ export async function resetAppearance() {
 }
 
 export function openBgPanel() {
-  setState({ bgPanelOpen: true, guideOpen: false, bgError: '' });
+  setState({ bgPanelOpen: true, guideOpen: false, privacyOpen: false, bgError: '' });
 }
 
 export function closeBgPanel() {
@@ -327,11 +328,19 @@ export function toggleBgPanel() {
 }
 
 export function openGuide() {
-  setState({ guideOpen: true, bgPanelOpen: false });
+  setState({ guideOpen: true, bgPanelOpen: false, privacyOpen: false });
 }
 
 export function closeGuide() {
   setState({ guideOpen: false });
+}
+
+export function openPrivacy() {
+  setState({ privacyOpen: true, bgPanelOpen: false, guideOpen: false });
+}
+
+export function closePrivacy() {
+  setState({ privacyOpen: false });
 }
 
 export function setHideGuideOnVisit(hide) {
@@ -342,7 +351,7 @@ export function setHideGuideOnVisit(hide) {
 
 export function setMobileTab(tab) {
   const safeTab = tab === 'search' ? 'search' : 'timetable';
-  setState({ mobileTab: safeTab, bgPanelOpen: false });
+  setState({ mobileTab: safeTab, bgPanelOpen: false, privacyOpen: false });
 }
 
 export function clearBgError() {

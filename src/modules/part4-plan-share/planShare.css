@@ -1089,6 +1089,16 @@
   color: var(--ink-muted);
 }
 
+.part4-pdpa-note {
+  padding: 7px 9px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-size: 0.69rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
 .part4-status-note {
   font-size: 0.73rem;
   font-weight: 600;

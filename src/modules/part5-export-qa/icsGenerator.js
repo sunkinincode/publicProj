@@ -341,9 +341,9 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
     const sec = course?.sec || course?.section?.sec || '01';
     const section = course?.section || {};
     const room = section.room || '-';
-    const instructors = Array.isArray(section.instructors) && section.instructors.length > 0
-      ? section.instructors.join(', ')
-      : '-';
+    const instructors = Array.isArray(section.instructors)
+      ? section.instructors.map((item) => String(item ?? '').trim()).filter(Boolean).join(', ')
+      : '';
     const group = section.group || '-';
 
     if (includeClasses && Array.isArray(section.slots) && section.slots.length > 0) {
@@ -366,7 +366,12 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
         const endM = slot.end % 60;
 
         const summary = `[${code}] ${nameTh} (Sec ${sec})`;
-        const desc = `วิชา: ${code} ${nameTh}\nSection: ${sec}\nอาจารย์: ${instructors}\nกลุ่มผู้เรียน: ${group}`;
+        const desc = [
+          `วิชา: ${code} ${nameTh}`,
+          `Section: ${sec}`,
+          ...(instructors ? [`อาจารย์: ${instructors}`] : []),
+          `กลุ่มผู้เรียน: ${group}`,
+        ].join('\n');
         const uid = `psu-class-${sanitizeUidToken(code)}-${sanitizeUidToken(sec)}-d${slot.day}-s${slot.start}-${courseIdx}-${slotIdx}@psu-timetable.local`;
 
         lines.push('BEGIN:VEVENT');
@@ -407,7 +412,12 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
           const partSuffix =
             parsedExams.length > 1 ? ` (ช่วงที่ ${examIdx + 1}/${parsedExams.length})` : '';
           const summary = `[${label}] ${code} ${nameTh} (Sec ${sec})${partSuffix}`;
-          const desc = `${label}: ${code} ${nameTh}\nSection: ${sec}\nเวลา: ${parsedExam.raw}\nอาจารย์: ${instructors}`;
+          const desc = [
+            `${label}: ${code} ${nameTh}`,
+            `Section: ${sec}`,
+            `เวลา: ${parsedExam.raw}`,
+            ...(instructors ? [`อาจารย์: ${instructors}`] : []),
+          ].join('\n');
           const uid = `psu-exam-${type}-${sanitizeUidToken(code)}-${sanitizeUidToken(sec)}-${courseIdx}-${examIdx}@psu-timetable.local`;
 
           lines.push('BEGIN:VEVENT');

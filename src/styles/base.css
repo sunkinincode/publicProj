@@ -9,8 +9,8 @@
   --ink-muted: #64748b;
   --accent: #0f766e;
   --accent-soft: #ccfbf1;
-  --font-sans: 'IBM Plex Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-sans: 'Sarabun', 'Noto Sans Thai', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', monospace;
 }
 
 * {

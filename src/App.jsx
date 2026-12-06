@@ -125,7 +125,7 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-brand">
           <span className="brand-badge">PSU</span>
-          <h1 className="app-title">ม.อ. จัดตารางเรียน · Starter Base</h1>
+          <h1 className="app-title">ม.อ. จัดตารางเรียน · Public-PROJ</h1>
         </div>
 
         {/* จุดเชื่อมต่อโมดูลส่วนที่ 1, 4 และ 5 บนแถบด้านบน */}
@@ -134,6 +134,10 @@ export default function App() {
           <PlanShareSlot
             enrolledCourses={enrolledCourses}
             onReplaceSchedule={setEnrolledCourses}
+            subjects={timetableSubjects}
+            manifest={manifest}
+            semesterId={semesterId}
+            loadingCampus={loadingCampus}
           />
           <ExportSlot enrolledCourses={enrolledCourses} />
         </div>

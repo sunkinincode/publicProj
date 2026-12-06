@@ -16,6 +16,7 @@ import {
   uploadBackgroundFile,
   usePart1Appearance,
 } from './themeStore';
+import { PrivacyNoticeModal } from './PrivacyNoticeModal';
 import { UserGuideModal } from './UserGuideModal';
 import './part1.css';
 
@@ -437,6 +438,7 @@ export function ThemePanelSlot() {
         )}
 
       <UserGuideModal />
+      <PrivacyNoticeModal />
 
       {typeof document !== 'undefined' &&
         createPortal(

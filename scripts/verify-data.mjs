@@ -46,6 +46,12 @@ function main() {
         seenIds.add(s.id);
 
         assert.ok(typeof s.creditNum === 'number' && !Number.isNaN(s.creditNum), `Invalid creditNum on ${s.code}`);
+        assert.equal(s.desc, undefined, `PDPA violation: desc must be omitted on ${s.code}`);
+        assert.equal(s.descriptionTh, undefined, `PDPA violation: descriptionTh must be omitted on ${s.code}`);
+        assert.ok(
+          typeof s.url === 'string' && s.url.startsWith('https://sis.psu.ac.th/'),
+          `Invalid or missing SIS url on ${s.code}`
+        );
         assert.ok(Array.isArray(s.prerequisites), `prerequisites must be array on ${s.code}`);
         assert.ok(Array.isArray(s.sections), `sections must be array on ${s.code}`);
 
@@ -55,6 +61,7 @@ function main() {
         for (const sec of s.sections) {
           sectionCount += 1;
           assert.ok(sec.sec, `Missing sec number on ${s.code}`);
+          assert.equal(sec.instructors, undefined, `PDPA violation: instructors must be omitted on ${s.code} Sec ${sec.sec}`);
           assert.ok(typeof sec.isOnline === 'boolean', `Missing isOnline boolean on ${s.code}`);
           assert.ok(typeof sec.isRestrictedGroup === 'boolean', `Missing isRestrictedGroup boolean on ${s.code}`);
           assert.ok(Array.isArray(sec.slots), `slots must be array on ${s.code} Sec ${sec.sec}`);

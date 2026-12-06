@@ -1,7 +1,10 @@
-import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+export const DEFAULT_CONCURRENCY = 2;
+export const MAX_CONCURRENCY = 4;
+export const DEFAULT_DELAY_MS = 350;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -33,9 +36,11 @@ function parseCliArgs(argv) {
     term: '2',
     year: '2569',
     campuses: CAMPUSES.map((c) => c.code),
-    concurrency: 8,
+    concurrency: DEFAULT_CONCURRENCY,
+    delayMs: DEFAULT_DELAY_MS,
     force: false,
     buildOnly: false,
+    sanitize: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -49,9 +54,13 @@ function parseCliArgs(argv) {
         .filter((c) => CAMPUS_BY_CODE.has(c));
     } else if (arg === '--concurrency' && argv[i + 1]) {
       const n = Number.parseInt(argv[++i], 10);
-      if (Number.isFinite(n) && n >= 1 && n <= 16) config.concurrency = n;
+      if (Number.isFinite(n) && n >= 1) config.concurrency = Math.min(n, MAX_CONCURRENCY);
+    } else if (arg === '--delay' && argv[i + 1]) {
+      const n = Number.parseInt(argv[++i], 10);
+      if (Number.isFinite(n) && n >= 0) config.delayMs = n;
     } else if (arg === '--force') config.force = true;
     else if (arg === '--build-only') config.buildOnly = true;
+    else if (arg === '--sanitize') config.sanitize = true;
   }
 
   return config;
@@ -198,6 +207,103 @@ export function parseCreditNum(creditsText) {
   return match ? Number(match[1]) : 0;
 }
 
+function sleep(ms) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+/**
+ * ตรวจสอบ robots.txt ก่อนเริ่มดึงข้อมูล (รองรับ 404 อย่างสุภาพ)
+ */
+export async function checkRobotsTxt(baseUrl = 'https://sis.psu.ac.th', targetPath = '/explore') {
+  try {
+    const res = await fetch(`${baseUrl}/robots.txt`);
+    if (res.status === 404) {
+      console.log('[Robots] No robots.txt (404), proceeding politely.');
+      return { allowed: true, crawlDelayMs: 0 };
+    }
+    if (!res.ok) {
+      console.log(`[Robots] robots.txt returned HTTP ${res.status}, proceeding politely.`);
+      return { allowed: true, crawlDelayMs: 0 };
+    }
+
+    const text = await res.text();
+    let inWildcardAgent = false;
+    let allowed = true;
+    let crawlDelayMs = 0;
+
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.split('#')[0].trim();
+      if (!line) continue;
+      const [keyRaw, ...rest] = line.split(':');
+      if (!keyRaw || rest.length === 0) continue;
+      const key = keyRaw.trim().toLowerCase();
+      const val = rest.join(':').trim();
+
+      if (key === 'user-agent') {
+        inWildcardAgent = val === '*';
+      } else if (inWildcardAgent && key === 'disallow' && val) {
+        if (val === '/' || targetPath.startsWith(val)) {
+          allowed = false;
+        }
+      } else if (inWildcardAgent && key === 'crawl-delay') {
+        const sec = Number.parseFloat(val);
+        if (Number.isFinite(sec) && sec > 0) {
+          crawlDelayMs = Math.round(sec * 1000);
+        }
+      }
+    }
+
+    return { allowed, crawlDelayMs };
+  } catch (err) {
+    console.warn(`[Robots] Could not fetch robots.txt (${err.message}), proceeding politely.`);
+    return { allowed: true, crawlDelayMs: 0 };
+  }
+}
+
+/**
+ * เปิดหน้าเว็บพร้อมตรวจ HTTP 429 / 503 และหน่วงเวลาแบบ Exponential Backoff
+ */
+export async function gotoWithRateLimitCheck(
+  page,
+  url,
+  options = { waitUntil: 'domcontentloaded', timeout: 25000 },
+  maxRetries = 4
+) {
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const response = await page.goto(url, options);
+    const status = response ? response.status() : 200;
+    if (status === 429 || status === 503) {
+      if (attempt >= maxRetries) {
+        throw new Error(`HTTP ${status} rate limit exceeded for ${url}`);
+      }
+      const backoffMs = Math.min(30000, 1000 * 2 ** attempt);
+      console.warn(`[RateLimit] HTTP ${status} on ${url}, backing off ${backoffMs}ms (attempt ${attempt + 1}/${maxRetries})`);
+      await sleep(backoffMs);
+      continue;
+    }
+    return response;
+  }
+  return null;
+}
+
+/**
+ * ลบฟิลด์ข้อมูลส่วนบุคคล/คำอธิบายรายวิชาออกจาก Subject ตามนโยบาย Zero-PII
+ */
+export function stripSensitiveSubjectFields(subject) {
+  if (!subject || typeof subject !== 'object') return subject;
+  const { desc: _desc, descriptionTh: _descriptionTh, sections, ...rest } = subject;
+  return {
+    ...rest,
+    sections: Array.isArray(sections)
+      ? sections.map((sec) => {
+          if (!sec || typeof sec !== 'object') return sec;
+          const { instructors: _instructors, ...secRest } = sec;
+          return secRest;
+        })
+      : [],
+  };
+}
+
 async function extractSubjectListOnPage(page, fallbackCampusCode) {
   return page.$$eval(
     'a.public-subject-row',
@@ -264,7 +370,7 @@ async function phase1CollectAllSubjects(browser, config, indexFile) {
     const url = `https://sis.psu.ac.th/explore/subject?term=${config.term}&year=${config.year}&c=${campusCode}&page=1`;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        await initPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await gotoWithRateLimitCheck(initPage, url, { waitUntil: 'domcontentloaded', timeout: 25000 });
         await initPage
           .locator('#recordCount, .sis-empty-state--tone-neutral')
           .first()
@@ -288,6 +394,7 @@ async function phase1CollectAllSubjects(browser, config, indexFile) {
         for (let p = 2; p <= totalPages; p += 1) {
           pageTasks.push({ campusCode, p });
         }
+        await sleep(config.delayMs);
         break;
       } catch (err) {
         if (attempt === 3) {
@@ -310,7 +417,7 @@ async function phase1CollectAllSubjects(browser, config, indexFile) {
       const url = `https://sis.psu.ac.th/explore/subject?term=${config.term}&year=${config.year}&c=${task.campusCode}&page=${task.p}`;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+          await gotoWithRateLimitCheck(page, url, { waitUntil: 'domcontentloaded', timeout: 25000 });
           await page.locator('a.public-subject-row').first().waitFor({ state: 'visible', timeout: 15000 });
           const items = await extractSubjectListOnPage(page, task.campusCode);
           results.push(...items);
@@ -318,6 +425,7 @@ async function phase1CollectAllSubjects(browser, config, indexFile) {
           if (pagesDone % 50 === 0 || pagesDone === pageTasks.length) {
             console.log(`  [Pagination ${pagesDone}/${pageTasks.length}] Collected ${results.length} rows`);
           }
+          await sleep(config.delayMs);
           break;
         } catch (err) {
           try {
@@ -352,7 +460,7 @@ async function phase1CollectAllSubjects(browser, config, indexFile) {
 }
 
 async function extractSubjectDetail(page, detailUrl) {
-  await page.goto(detailUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await gotoWithRateLimitCheck(page, detailUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.locator('.sdh-card').waitFor({ state: 'visible', timeout: 12000 });
   await page
     .locator('article.sis-section-row, .scl-empty, .sis-empty-state')
@@ -384,10 +492,6 @@ async function extractSubjectDetail(page, detailUrl) {
         return {
           dayTime: tds[0]?.textContent?.trim() || '',
           room: tds[1]?.textContent?.trim() || '',
-          instructors: (tds[2]?.textContent?.trim() || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => Boolean(s) && s !== '-'),
         };
       });
 
@@ -466,9 +570,13 @@ async function phase2ScrapeDetails(browser, config, allSubjects, detailsFile) {
             extractSubjectDetail(page, subj.detailUrl),
             new Promise((_, reject) => setTimeout(() => reject(new Error('Subject detail timeout 22s')), 22000)),
           ]);
+          const { prerequisites, prerequisiteText } = extractPrerequisites(detail.descriptionTh, subj.code);
+          const { descriptionTh: _dropDescriptionTh, ...safeDetail } = detail;
           const merged = {
             ...subj,
-            ...detail,
+            ...safeDetail,
+            prerequisites,
+            prerequisiteText,
             faculty: detail.faculty || subj.faculty,
             campus: detail.campus || subj.campusName,
           };
@@ -479,6 +587,7 @@ async function phase2ScrapeDetails(browser, config, allSubjects, detailsFile) {
             const rate = (doneCount / elapsedSec).toFixed(1);
             console.log(`  [Details ${doneCount}/${pending.length}] (${rate} subj/s, ${elapsedSec.toFixed(0)}s) ${subj.code}`);
           }
+          await sleep(config.delayMs);
           break;
         } catch (err) {
           try {
@@ -487,7 +596,7 @@ async function phase2ScrapeDetails(browser, config, allSubjects, detailsFile) {
           page = await context.newPage();
           if (attempt === 3) {
             console.error(`  Failed detail ${subj.code} (${subj.offerId}): ${err.message}`);
-            const fallback = { ...subj, descriptionTh: '', sections: [], error: err.message };
+            const fallback = { ...subj, prerequisites: [], prerequisiteText: '-', sections: [], error: err.message };
             fs.appendFileSync(detailsFile, `${JSON.stringify(fallback)}\n`, 'utf-8');
           }
         }
@@ -507,7 +616,6 @@ function normalizeSection(rawSec) {
   const schedules = Array.isArray(rawSec.schedules) ? rawSec.schedules : [];
   const dayTimeParts = [];
   const roomParts = [];
-  const instructorSet = new Set();
   const slots = [];
   const slotSeen = new Set();
 
@@ -519,9 +627,6 @@ function normalizeSection(rawSec) {
     const rm = (sch.room || '').trim();
     if (rm && rm !== '-' && rm !== '–' && !roomParts.includes(rm)) {
       roomParts.push(rm);
-    }
-    for (const ins of sch.instructors || []) {
-      if (ins && ins !== '-') instructorSet.add(ins);
     }
     for (const sl of parseDayTimeSlots(dt)) {
       const k = `${sl.day}-${sl.start}-${sl.end}`;
@@ -545,7 +650,6 @@ function normalizeSection(rawSec) {
     dayTime,
     room,
     isOnline,
-    instructors: Array.from(instructorSet),
     midterm: (rawSec.midtermExam || '-').trim() || '-',
     final: (rawSec.finalExam || '-').trim() || '-',
     slots,
@@ -575,7 +679,9 @@ function phase3NormalizeAndWrite(config, detailsFile) {
     const campusInfo = CAMPUS_BY_CODE.get(campusCode);
     const semesterLabel = raw.semester || `${config.term}/${config.year}`;
     const desc = (raw.descriptionTh || '').trim();
-    const { prerequisites, prerequisiteText } = extractPrerequisites(desc, raw.code);
+    const { prerequisites, prerequisiteText } = Array.isArray(raw.prerequisites)
+      ? { prerequisites: raw.prerequisites, prerequisiteText: raw.prerequisiteText || '-' }
+      : extractPrerequisites(desc, raw.code);
 
     const normalizedSubject = {
       id: String(raw.offerId),
@@ -584,7 +690,6 @@ function phase3NormalizeAndWrite(config, detailsFile) {
       nameEn: (raw.nameEn || '').trim(),
       credits: (raw.credits || '').trim(),
       creditNum: parseCreditNum(raw.credits),
-      desc: desc || '-',
       prerequisites,
       prerequisiteText,
       dept: (raw.department || '-').trim(),
@@ -689,8 +794,73 @@ function phase3NormalizeAndWrite(config, detailsFile) {
   console.log(`[Phase 3 Complete] Wrote manifest to ${manifestFile}`);
 }
 
+function sanitizeExistingData(config) {
+  const semesterId = `${config.year}-${config.term}`;
+  const updatedAt = new Date().toISOString();
+  const outDir = path.join(PUBLIC_DATA_DIR, semesterId);
+  console.log(`[Sanitize] Stripping instructors, desc, descriptionTh from ${outDir}...`);
+
+  let totalSubjects = 0;
+  const campusEntries = [];
+
+  for (const campus of CAMPUSES) {
+    const relFile = `data/${semesterId}/${campus.code}.json`;
+    const absFile = path.join(ROOT_DIR, 'public', relFile);
+    if (!fs.existsSync(absFile)) continue;
+
+    const payload = JSON.parse(fs.readFileSync(absFile, 'utf-8'));
+    const subjects = Array.isArray(payload.subjects)
+      ? payload.subjects.map(stripSensitiveSubjectFields)
+      : [];
+
+    const sanitizedPayload = {
+      ...payload,
+      updatedAt,
+      subjects,
+    };
+    fs.writeFileSync(absFile, JSON.stringify(sanitizedPayload), 'utf-8');
+
+    totalSubjects += subjects.length;
+    const sectionCount = subjects.reduce((sum, s) => sum + (s.sections?.length || 0), 0);
+    const sizeKb = (fs.statSync(absFile).size / 1024).toFixed(1);
+    console.log(`  [${campus.code}] ${campus.name}: ${subjects.length} วิชา, ${sectionCount} sec (${sizeKb} KB)`);
+
+    campusEntries.push({
+      code: campus.code,
+      name: campus.name,
+      shortName: campus.shortName,
+      subjectCount: subjects.length,
+      file: relFile,
+    });
+  }
+
+  const manifestFile = path.join(PUBLIC_DATA_DIR, 'manifest.json');
+  if (fs.existsSync(manifestFile)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf-8'));
+    manifest.updatedAt = updatedAt;
+    if (Array.isArray(manifest.semesters)) {
+      const semIdx = manifest.semesters.findIndex((s) => s.id === semesterId);
+      if (semIdx !== -1) {
+        manifest.semesters[semIdx] = {
+          ...manifest.semesters[semIdx],
+          totalSubjects,
+          campuses: campusEntries,
+        };
+      }
+    }
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2), 'utf-8');
+    console.log(`[Sanitize Complete] Updated ${manifestFile}`);
+  }
+}
+
 async function main() {
   const config = parseCliArgs(process.argv.slice(2));
+
+  if (config.sanitize) {
+    sanitizeExistingData(config);
+    return;
+  }
+
   const cacheDir = path.join(ROOT_DIR, '.cache', 'sis', `${config.year}-${config.term}`);
   const indexFile = path.join(cacheDir, 'index.json');
   const detailsFile = path.join(cacheDir, 'details.jsonl');
@@ -698,6 +868,15 @@ async function main() {
   fs.mkdirSync(cacheDir, { recursive: true });
 
   if (!config.buildOnly) {
+    const robots = await checkRobotsTxt();
+    if (!robots.allowed) {
+      throw new Error('Scraping disallowed by robots.txt');
+    }
+    if (robots.crawlDelayMs > config.delayMs) {
+      config.delayMs = robots.crawlDelayMs;
+    }
+
+    const { chromium } = await import('playwright');
     let browser;
     try {
       browser = await chromium.launch({ channel: 'chrome', headless: true });

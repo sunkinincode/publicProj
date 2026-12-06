@@ -3,6 +3,7 @@ import {
   initBackgroundHydration,
   openBgPanel,
   openGuide,
+  openPrivacy,
   toggleBgPanel,
   toggleThemeMode,
   usePart1Appearance,
@@ -73,15 +74,34 @@ function MoonIcon() {
   );
 }
 
+function ShieldIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    </svg>
+  );
+}
+
 /**
  * โมดูลส่วนที่ 1 (คนที่ 1 - UI Shell & Theme/Background Lead):
  * ปุ่มควบคุมบนแถบด้านบน:
  * - ปุ่ม "วิธีใช้งาน" เปิดคู่มือสอนใช้ 4 ขั้นตอน
+ * - ปุ่ม "PDPA & แหล่งข้อมูล" เปิดหน้าต่างนโยบายคุ้มครองข้อมูลส่วนบุคคล
  * - ปุ่ม "รูปพื้นหลัง" เปิดหน้าต่างตั้งค่าพื้นหลังและสีธีม
  * - ปุ่ม "โหมดมืด / โหมดสว่าง" สลับธีม Light / Matte Dark
  */
 export function TopbarExtras() {
-  const { themeMode, bgImageUrl, bgPresetId, bgPanelOpen, guideOpen } =
+  const { themeMode, bgImageUrl, bgPresetId, bgPanelOpen, guideOpen, privacyOpen } =
     usePart1Appearance();
 
   useEffect(() => {
@@ -101,6 +121,18 @@ export function TopbarExtras() {
         aria-expanded={guideOpen}
       >
         วิธีใช้งาน
+      </button>
+
+      <button
+        type="button"
+        className={`p1-btn-topbar${privacyOpen ? ' is-open' : ''}`}
+        onClick={openPrivacy}
+        aria-haspopup="dialog"
+        aria-expanded={privacyOpen}
+        title="นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA) และแหล่งที่มาของข้อมูล"
+      >
+        <ShieldIcon />
+        <span>PDPA &amp; แหล่งข้อมูล</span>
       </button>
 
       <button
