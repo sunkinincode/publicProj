@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  CREDIT_MAX,
-  CREDIT_MIN,
-  generateAutoSchedules,
-} from './scheduleUtils';
+import { generateAutoSchedules } from './scheduleUtils';
+
+const MAX_SELECTED_SUBJECTS = 10;
+const MAX_VISIBLE_UNSELECTED = 50;
 
 export function AutoSchedulerModal({
   isOpen,
@@ -13,12 +12,16 @@ export function AutoSchedulerModal({
   onApplySchedule,
 }) {
   const [selectedIds, setSelectedIds] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [avoidExamClash, setAvoidExamClash] = useState(true);
   const [avoidRestricted, setAvoidRestricted] = useState(true);
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedIds(enrolledCourses.map((course) => course.subjectId));
+      setSelectedIds(
+        enrolledCourses.slice(0, MAX_SELECTED_SUBJECTS).map((course) => course.subjectId)
+      );
+      setSearchQuery('');
     }
   }, [isOpen, enrolledCourses]);
 
@@ -44,6 +47,41 @@ export function AutoSchedulerModal({
     [subjects, selectedSet]
   );
 
+  const { pinnedSelected, visibleUnselected, totalMatchingUnselected } = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const pinned = [];
+    const matchingUnselected = [];
+
+    for (const subject of subjects) {
+      if (selectedSet.has(subject.id)) {
+        pinned.push(subject);
+        continue;
+      }
+
+      if (!query) {
+        matchingUnselected.push(subject);
+        continue;
+      }
+
+      const codeMatch = subject.code?.toLowerCase().includes(query);
+      const nameThMatch = subject.nameTh?.toLowerCase().includes(query);
+      const nameEnMatch = subject.nameEn?.toLowerCase().includes(query);
+      const instructorMatch = (subject.sections || []).some((sec) =>
+        (sec.instructors || []).some((inst) => inst.toLowerCase().includes(query))
+      );
+
+      if (codeMatch || nameThMatch || nameEnMatch || instructorMatch) {
+        matchingUnselected.push(subject);
+      }
+    }
+
+    return {
+      pinnedSelected: pinned,
+      visibleUnselected: matchingUnselected.slice(0, MAX_VISIBLE_UNSELECTED),
+      totalMatchingUnselected: matchingUnselected.length,
+    };
+  }, [subjects, selectedSet, searchQuery]);
+
   const selectedCredits = useMemo(
     () =>
       selectedSubjects.reduce(
@@ -66,30 +104,33 @@ export function AutoSchedulerModal({
     return null;
   }
 
+  const isAtLimit = selectedIds.length >= MAX_SELECTED_SUBJECTS;
+
   function handleToggleSubject(subjectId) {
-    setSelectedIds((prev) =>
-      prev.includes(subjectId)
-        ? prev.filter((id) => id !== subjectId)
-        : [...prev, subjectId]
-    );
+    setSelectedIds((prev) => {
+      if (prev.includes(subjectId)) {
+        return prev.filter((id) => id !== subjectId);
+      }
+      if (prev.length >= MAX_SELECTED_SUBJECTS) {
+        return prev;
+      }
+      return [...prev, subjectId];
+    });
   }
 
-  function handleSelectAll() {
-    setSelectedIds(subjects.map((subject) => subject.id));
+  function handleSelectFromEnrolled() {
+    setSelectedIds(
+      enrolledCourses.slice(0, MAX_SELECTED_SUBJECTS).map((course) => course.subjectId)
+    );
   }
 
   function handleClearSelection() {
     setSelectedIds([]);
   }
 
-  const creditStatus =
-    selectedCredits === 0
-      ? 'empty'
-      : selectedCredits < CREDIT_MIN
-        ? 'low'
-        : selectedCredits > CREDIT_MAX
-          ? 'high'
-          : 'ok';
+  const creditStatus = selectedCredits === 0 ? 'empty' : 'ok';
+
+  const renderedSubjects = [...pinnedSelected, ...visibleUnselected];
 
   return (
     <div
@@ -106,7 +147,8 @@ export function AutoSchedulerModal({
               จัดตารางเรียนอัตโนมัติ (Auto-Scheduler)
             </h3>
             <p className="scheduler-subtitle">
-              เลือกรายวิชาที่ต้องการลง ระบบจะจับคู่ Section ที่เวลาเรียนไม่ชนกันให้อัตโนมัติ
+              เลือกรายวิชาที่ต้องการลง (สูงสุด {MAX_SELECTED_SUBJECTS} วิชา) ระบบจะจับคู่
+              Section ที่เวลาเรียนไม่ชนกันให้อัตโนมัติ
             </p>
           </div>
           <button
@@ -120,20 +162,23 @@ export function AutoSchedulerModal({
         </div>
 
         <div className="scheduler-body">
-          {/* ฝั่งซ้าย: เลือกรายวิชา & เงื่อนไข */}
+          {/* ฝั่งซ้าย: ค้นหา, เลือกรายวิชา & เงื่อนไข */}
           <div className="scheduler-sidebar">
             <div className="scheduler-section-head">
               <span className="scheduler-section-label">
-                รายวิชา ({selectedSubjects.length}/{subjects.length})
+                รายวิชา ({selectedSubjects.length}/{MAX_SELECTED_SUBJECTS} · ทั้งหมด{' '}
+                {subjects.length})
               </span>
               <div className="scheduler-bulk-actions">
-                <button
-                  type="button"
-                  className="btn-scheduler-link"
-                  onClick={handleSelectAll}
-                >
-                  เลือกทั้งหมด
-                </button>
+                {enrolledCourses.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-scheduler-link"
+                    onClick={handleSelectFromEnrolled}
+                  >
+                    เลือกจากตาราง
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-scheduler-link"
@@ -144,37 +189,81 @@ export function AutoSchedulerModal({
               </div>
             </div>
 
-            <div className={`scheduler-credit-bar is-${creditStatus}`}>
-              เลือกแล้ว {selectedSubjects.length} วิชา · {selectedCredits} หน่วยกิต
-              {creditStatus === 'low' && ` (ต่ำกว่า ${CREDIT_MIN})`}
-              {creditStatus === 'high' && ` (เกิน ${CREDIT_MAX})`}
+            <div className="scheduler-search-box">
+              <input
+                type="search"
+                className="scheduler-search-input"
+                placeholder="ค้นหารหัสวิชา, ชื่อวิชา, ผู้สอน..."
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                aria-label="ค้นหารายวิชาในหน้าต่างจัดตารางอัตโนมัติ"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="scheduler-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="ล้างคำค้นหา"
+                >
+                  ×
+                </button>
+              )}
             </div>
 
+            <div className={`scheduler-credit-bar is-${creditStatus}`}>
+              เลือกแล้ว {selectedSubjects.length} วิชา · {selectedCredits} หน่วยกิต
+            </div>
+
+            {isAtLimit && (
+              <div className="scheduler-limit-note">
+                เลือกครบสูงสุด {MAX_SELECTED_SUBJECTS} วิชาแล้ว (เอาวิชาออกก่อนเพื่อเลือกเพิ่ม)
+              </div>
+            )}
+
             <div className="scheduler-subject-list">
-              {subjects.map((subject) => {
-                const checked = selectedSet.has(subject.id);
-                return (
-                  <label
-                    key={subject.id}
-                    className={`scheduler-subject-item${checked ? ' is-checked' : ''}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => handleToggleSubject(subject.id)}
-                    />
-                    <div className="scheduler-subject-info">
-                      <div className="scheduler-subject-top">
-                        <span className="course-code">{subject.code}</span>
-                        <span className="scheduler-subject-credits">
-                          {subject.creditNum} นก. · {subject.sections.length} Sec
-                        </span>
+              {renderedSubjects.length === 0 ? (
+                <div className="scheduler-list-empty">ไม่พบรายวิชาที่ตรงกับคำค้นหา</div>
+              ) : (
+                renderedSubjects.map((subject) => {
+                  const checked = selectedSet.has(subject.id);
+                  const disabled = !checked && isAtLimit;
+                  return (
+                    <label
+                      key={subject.id}
+                      className={[
+                        'scheduler-subject-item',
+                        checked ? 'is-checked' : '',
+                        disabled ? 'is-disabled' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => handleToggleSubject(subject.id)}
+                      />
+                      <div className="scheduler-subject-info">
+                        <div className="scheduler-subject-top">
+                          <span className="course-code">{subject.code}</span>
+                          <span className="scheduler-subject-credits">
+                            {subject.creditNum} นก. · {subject.sections.length} Sec
+                          </span>
+                        </div>
+                        <div className="scheduler-subject-name">{subject.nameTh}</div>
                       </div>
-                      <div className="scheduler-subject-name">{subject.nameTh}</div>
-                    </div>
-                  </label>
-                );
-              })}
+                    </label>
+                  );
+                })
+              )}
+
+              {totalMatchingUnselected > MAX_VISIBLE_UNSELECTED && (
+                <div className="scheduler-list-hint">
+                  แสดง {MAX_VISIBLE_UNSELECTED} จาก {totalMatchingUnselected} วิชาที่ตรงกัน —
+                  พิมพ์ค้นหาเพื่อกรองเพิ่ม
+                </div>
+              )}
             </div>
 
             <div className="scheduler-options">
