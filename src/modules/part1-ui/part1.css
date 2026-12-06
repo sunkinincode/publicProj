@@ -348,6 +348,10 @@ html[data-theme='dark'] .p1-active-dot {
   width: min(500px, 100%);
 }
 
+.p1-privacy-modal {
+  width: min(540px, 100%);
+}
+
 .p1-modal-header {
   display: flex;
   align-items: flex-start;
@@ -839,6 +843,33 @@ html[data-theme='dark'] .p1-error-alert {
   width: 15px;
   height: 15px;
   margin: 0;
+}
+
+/* ============================================================================
+ * หน้าต่างนโยบาย PDPA และแหล่งที่มาของข้อมูล (PrivacyNoticeModal)
+ * ============================================================================ */
+
+.p1-privacy-item {
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-page);
+}
+
+.p1-privacy-footer {
+  flex-wrap: wrap;
+}
+
+.p1-privacy-sis-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.p1-privacy-sis-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ============================================================================

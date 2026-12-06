@@ -1015,10 +1015,6 @@ function CourseDetailModal({
 }) {
   const section = course.section || {};
   const isRestricted = section.isRestrictedGroup === true;
-  const instructorsText =
-    Array.isArray(section.instructors) && section.instructors.length > 0
-      ? section.instructors.join(', ')
-      : '-';
   const prereqText =
     subject?.prerequisiteText && subject.prerequisiteText !== '-'
       ? subject.prerequisiteText
@@ -1029,14 +1025,13 @@ function CourseDetailModal({
     .filter((item) => item && item !== '-')
     .join(' · ');
   const sisUrl =
-    typeof subject?.url === 'string' && /^https:\/\/sis\.psu\.ac\.th\//i.test(subject.url)
+    typeof subject?.url === 'string' && subject.url.startsWith('https://sis.psu.ac.th/')
       ? subject.url
       : null;
 
   const infoRows = [
     { label: 'วัน-เวลาเรียน', value: section.dayTime || 'ไม่ระบุวัน-เวลา' },
     { label: 'ห้องเรียน', value: section.room || '-' },
-    { label: 'อาจารย์ผู้สอน', value: instructorsText },
     { label: 'สอบกลางภาค (Midterm)', value: section.midterm || '-' },
     { label: 'สอบปลายภาค (Final)', value: section.final || '-' },
     { label: 'กลุ่มผู้เรียน / เงื่อนไข', value: section.group || 'ทั่วไป' },
@@ -1119,7 +1114,7 @@ function CourseDetailModal({
                 rel="noopener noreferrer"
                 className="btn-detail-link"
               >
-                เปิดดูในระบบ SIS ↗
+                ดูผู้สอน/รายละเอียดบน SIS ↗
               </a>
             )}
           </div>

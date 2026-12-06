@@ -66,11 +66,8 @@ export function AutoSchedulerModal({
       const codeMatch = subject.code?.toLowerCase().includes(query);
       const nameThMatch = subject.nameTh?.toLowerCase().includes(query);
       const nameEnMatch = subject.nameEn?.toLowerCase().includes(query);
-      const instructorMatch = (subject.sections || []).some((sec) =>
-        (sec.instructors || []).some((inst) => inst.toLowerCase().includes(query))
-      );
 
-      if (codeMatch || nameThMatch || nameEnMatch || instructorMatch) {
+      if (codeMatch || nameThMatch || nameEnMatch) {
         matchingUnselected.push(subject);
       }
     }
@@ -193,7 +190,7 @@ export function AutoSchedulerModal({
               <input
                 type="search"
                 className="scheduler-search-input"
-                placeholder="ค้นหารหัสวิชา, ชื่อวิชา, ผู้สอน..."
+                placeholder="ค้นหารหัสวิชา หรือชื่อวิชา..."
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 aria-label="ค้นหารายวิชาในหน้าต่างจัดตารางอัตโนมัติ"
