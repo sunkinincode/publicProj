@@ -25,7 +25,6 @@ export const MOCK_SUBJECTS = [
     nameEn: 'CALCULUS I',
     credits: '3((3)-0-6) หน่วยกิต',
     creditNum: 3,
-    desc: 'ลิมิตและความต่อเนื่อง อนุพันธ์ การประยุกต์อนุพันธ์ ปริพันธ์จำกัดเขตและไม่จำกัดเขต',
     prerequisites: [],
     prerequisiteText: '-',
     dept: 'สาขาวิชาคณิตศาสตร์และสถิติ',
@@ -33,6 +32,7 @@ export const MOCK_SUBJECTS = [
     campus: 'วิทยาเขตหาดใหญ่',
     campusCode: '01',
     semester: '2/2569',
+    url: 'https://sis.psu.ac.th/explore/subjects/mock-322-101/2/2569/01',
     sections: [
       {
         sec: '01',
@@ -42,7 +42,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'จันทร์ 09:00–10:50, พุธ 09:00–10:50',
         room: 'L2',
         isOnline: false,
-        instructors: ['ผศ.ดร.สมชาย ใจดี'],
         midterm: '10 ม.ค. 2570 09:00–12:00',
         final: '05 มี.ค. 2570 09:00–12:00',
         slots: [
@@ -58,7 +57,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'อังคาร 13:00–14:50, พฤหัสบดี 13:00–14:50',
         room: 'BSc 3',
         isOnline: false,
-        instructors: ['รศ.ดร.มานะ ตั้งใจ'],
         midterm: '10 ม.ค. 2570 09:00–12:00',
         final: '05 มี.ค. 2570 09:00–12:00',
         slots: [
@@ -75,7 +73,6 @@ export const MOCK_SUBJECTS = [
     nameEn: 'CALCULUS II',
     credits: '3((3)-0-6) หน่วยกิต',
     creditNum: 3,
-    desc: 'เทคนิคการหาปริพันธ์ พิกัดเชิงขั้ว อนุกรมอนันต์ และแคลคูลัสของฟังก์ชันหลายตัวแปร (รายวิชาบังคับก่อน: 322-101)',
     prerequisites: ['322-101'],
     prerequisiteText: 'ต้องสอบผ่านรายวิชา 322-101 แคลคูลัส 1 มาก่อน',
     dept: 'สาขาวิชาคณิตศาสตร์และสถิติ',
@@ -83,6 +80,7 @@ export const MOCK_SUBJECTS = [
     campus: 'วิทยาเขตหาดใหญ่',
     campusCode: '01',
     semester: '2/2569',
+    url: 'https://sis.psu.ac.th/explore/subjects/mock-322-102/2/2569/01',
     sections: [
       {
         sec: '01',
@@ -92,7 +90,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'จันทร์ 09:00–10:50, พุธ 09:00–10:50',
         room: 'L1',
         isOnline: false,
-        instructors: ['อ.ดร.วิภา แสงใส'],
         // หมายเหตุ: ชนทั้งเวลาเรียนและวันสอบ Midterm กับ 322-101 Sec 01
         midterm: '10 ม.ค. 2570 09:00–12:00',
         final: '08 มี.ค. 2570 13:00–16:00',
@@ -109,7 +106,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'อังคาร 09:00–10:50, พฤหัสบดี 09:00–10:50',
         room: 'E201',
         isOnline: false,
-        instructors: ['ผศ.ดร.กิตติ วงศ์วาน'],
         midterm: '12 ม.ค. 2570 13:00–16:00',
         final: '08 มี.ค. 2570 13:00–16:00',
         slots: [
@@ -125,7 +121,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'ศุกร์ 13:00–15:50',
         room: 'CS204',
         isOnline: false,
-        instructors: ['อ.ดร.ณัฐพงศ์ รักเรียน'],
         // หมายเหตุ: Sec นี้ไม่ชนกับวิชาอื่น และเปิดให้นักศึกษาทั่วไปลงได้
         midterm: '12 ม.ค. 2570 13:00–16:00',
         final: '10 มี.ค. 2570 09:00–12:00',
@@ -142,7 +137,6 @@ export const MOCK_SUBJECTS = [
     nameEn: 'GOOD CITIZENS',
     credits: '2((2)-0-4) หน่วยกิต',
     creditNum: 2,
-    desc: 'บทบาทหน้าที่ของพลเมืองในสังคมยุคดิจิทัล จิตสาธารณะ ความรับผิดชอบต่อสังคมและการอยู่ร่วมกันอย่างสันติ',
     prerequisites: [],
     prerequisiteText: '-',
     dept: 'สำนักศึกษาทั่วไป',
@@ -150,6 +144,7 @@ export const MOCK_SUBJECTS = [
     campus: 'วิทยาเขตหาดใหญ่',
     campusCode: '01',
     semester: '2/2569',
+    url: 'https://sis.psu.ac.th/explore/subjects/mock-895-001/2/2569/01',
     sections: [
       {
         sec: '01',
@@ -159,7 +154,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'จันทร์ 10:00–11:50',
         room: 'ONLINE (LMS)',
         isOnline: true,
-        instructors: ['รศ.สุนิสา รักษ์ชาติ'],
         // หมายเหตุ: ชนคาบเกี่ยวกับ 322-101 Sec 01 / 322-102 Sec 01 (10:00–10:50) และชนวันสอบ Final กับ 322-102 Sec 01/02
         midterm: '-',
         final: '08 มี.ค. 2570 13:00–15:00',
@@ -175,7 +169,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'พุธ 13:00–14:50',
         room: 'ONLINE (Zoom / LMS)',
         isOnline: true,
-        instructors: ['อ.ปิยะ พัฒนากูล'],
         midterm: '-',
         final: '12 มี.ค. 2570 09:00–11:00',
         slots: [
@@ -191,7 +184,6 @@ export const MOCK_SUBJECTS = [
     nameEn: 'DIGITAL LITERACY FOR MODERN LIFE',
     credits: '2((2)-0-4) หน่วยกิต',
     creditNum: 2,
-    desc: 'ทักษะการใช้เทคโนโลยีดิจิทัลอย่างปลอดภัย รู้เท่าทันข่าวสาร และการป้องกันภัยไซเบอร์',
     prerequisites: [],
     prerequisiteText: '-',
     dept: 'วิทยาลัยการคอมพิวเตอร์',
@@ -199,6 +191,7 @@ export const MOCK_SUBJECTS = [
     campus: 'วิทยาเขตภูเก็ต',
     campusCode: '03',
     semester: '2/2569',
+    url: 'https://sis.psu.ac.th/explore/subjects/mock-961-101/2/2569/03',
     sections: [
       {
         sec: '01',
@@ -208,7 +201,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'ไม่ระบุวัน-เวลา (เรียนออนไลน์ด้วยตนเอง)',
         room: 'ONLINE (E-Learning)',
         isOnline: true,
-        instructors: ['อ.ดร.ธนากร ศรีภูเก็ต'],
         // หมายเหตุ: ตัวอย่างวิชาออนไลน์ที่ไม่มีตารางเวลาตายตัว (slots ว่าง)
         midterm: '-',
         final: '-',
@@ -222,7 +214,6 @@ export const MOCK_SUBJECTS = [
         dayTime: 'พฤหัสบดี 13:00–14:50',
         room: 'ONLINE (MS Teams)',
         isOnline: true,
-        instructors: ['อ.ดร.ธนากร ศรีภูเก็ต'],
         // หมายเหตุ: ชนเวลาเรียนกับ 322-101 Sec 02 และจำกัดกลุ่มผู้เรียนเฉพาะวิทยาเขตภูเก็ต
         midterm: '14 ม.ค. 2570 09:00–11:00',
         final: '15 มี.ค. 2570 09:00–11:00',

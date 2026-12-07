@@ -30,15 +30,18 @@ export function isValidPlanId(planId) {
  * @returns {object}
  */
 export function cloneCourse(course) {
-  const section = course?.section && typeof course.section === 'object' ? course.section : {};
+  const { desc: _desc, descriptionTh: _descriptionTh, ...restCourse } =
+    course && typeof course === 'object' ? course : {};
+  const rawSection =
+    restCourse.section && typeof restCourse.section === 'object' ? restCourse.section : {};
+  const { instructors: _instructors, ...restSection } = rawSection;
   return {
-    ...course,
-    prerequisites: Array.isArray(course?.prerequisites) ? [...course.prerequisites] : [],
+    ...restCourse,
+    prerequisites: Array.isArray(restCourse.prerequisites) ? [...restCourse.prerequisites] : [],
     section: {
-      ...section,
-      instructors: Array.isArray(section.instructors) ? [...section.instructors] : [],
-      slots: Array.isArray(section.slots)
-        ? section.slots.map((slot) => (slot && typeof slot === 'object' ? { ...slot } : slot))
+      ...restSection,
+      slots: Array.isArray(restSection.slots)
+        ? restSection.slots.map((slot) => (slot && typeof slot === 'object' ? { ...slot } : slot))
         : [],
     },
   };
@@ -87,18 +90,18 @@ export function normalizeCourse(item) {
         .map((slot) => ({ ...slot }))
     : [];
 
+  const { desc: _desc, descriptionTh: _descriptionTh, ...restItem } = item;
+  const { instructors: _instructors, ...restSection } = section;
+
   return {
-    ...item,
-    creditNum: Number.isFinite(Number(item.creditNum)) ? Number(item.creditNum) : 0,
-    prerequisites: Array.isArray(item.prerequisites)
-      ? item.prerequisites.filter((p) => typeof p === 'string')
+    ...restItem,
+    creditNum: Number.isFinite(Number(restItem.creditNum)) ? Number(restItem.creditNum) : 0,
+    prerequisites: Array.isArray(restItem.prerequisites)
+      ? restItem.prerequisites.filter((p) => typeof p === 'string')
       : [],
     section: {
-      ...section,
-      sec: typeof section.sec === 'string' && section.sec.trim() ? section.sec : sec,
-      instructors: Array.isArray(section.instructors)
-        ? section.instructors.filter((name) => typeof name === 'string')
-        : [],
+      ...restSection,
+      sec: typeof restSection.sec === 'string' && restSection.sec.trim() ? restSection.sec : sec,
       slots: normalizedSlots,
     },
   };
