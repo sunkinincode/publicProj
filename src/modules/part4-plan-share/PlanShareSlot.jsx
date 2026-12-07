@@ -11,6 +11,7 @@ import {
   decodePlanFromUrlWithManifest,
   encodePlanToUrl,
   getDefaultShareBaseUrl,
+  inspectShareUrl,
   loadSavedShareBaseUrl,
   saveShareBaseUrl,
 } from './planShareUrl.js';
@@ -32,10 +33,21 @@ function formatSlotHint(course) {
   return course.section.dayTime || `${slots.length} คาบ`;
 }
 
-const GRID_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+const DEFAULT_DAY_START_MINUTES = 8 * 60;
+const DEFAULT_DAY_END_MINUTES = 21 * 60;
 
 function formatHourShort(hour) {
   return `${String(hour).padStart(2, '0')}:00`;
+}
+
+function buildGridHours(dayStart = DEFAULT_DAY_START_MINUTES, dayEnd = DEFAULT_DAY_END_MINUTES) {
+  const startHour = Math.max(0, Math.floor((Number(dayStart) || DEFAULT_DAY_START_MINUTES) / 60));
+  const endHour = Math.max(21, Math.min(24, Math.ceil((Number(dayEnd) || DEFAULT_DAY_END_MINUTES) / 60)));
+  const hours = [];
+  for (let h = startHour; h < endHour; h += 1) {
+    hours.push(h);
+  }
+  return hours;
 }
 
 function isLocalDevHost() {
@@ -72,15 +84,21 @@ function collectDayHits(courses, dayId, cellStart, cellEnd) {
   return hits;
 }
 
-function buildWeeklyComparisonGrid(myPlan, friendPlan, days) {
+function buildWeeklyComparisonGrid(
+  myPlan,
+  friendPlan,
+  days,
+  { dayStart = DEFAULT_DAY_START_MINUTES, dayEnd = DEFAULT_DAY_END_MINUTES } = {}
+) {
   if (!friendPlan || !Array.isArray(days) || days.length === 0) {
     return null;
   }
 
   const myCourses = myPlan?.courses || [];
   const friendCourses = friendPlan?.courses || [];
+  const gridHours = buildGridHours(dayStart, dayEnd);
 
-  const rows = GRID_HOURS.map((hour) => {
+  const rows = gridHours.map((hour) => {
     const cellStart = hour * 60;
     const cellEnd = (hour + 1) * 60;
     const timeLabel = formatHourShort(hour);
@@ -159,7 +177,9 @@ export function PlanShareSlot({
   subjects = [],
   manifest = null,
   semesterId = '2569-2',
+  campusCode = '',
   loadingCampus = false,
+  onRegisterKnownSubjects = null,
 }) {
   const {
     planIds,
@@ -199,6 +219,7 @@ export function PlanShareSlot({
   const [friendShareInput, setFriendShareInput] = useState('');
   const [friendPlan, setFriendPlan] = useState(null);
   const [friendLoadError, setFriendLoadError] = useState('');
+  const [isLoadingFriendLink, setIsLoadingFriendLink] = useState(false);
   const [selectedGridCell, setSelectedGridCell] = useState(null);
   const friendFileInputRef = useRef(null);
 
@@ -221,6 +242,8 @@ export function PlanShareSlot({
 
   // Shared Plan Receiver (from ?sharePlan=...)
   const [incomingShare, setIncomingShare] = useState(null);
+  const [incomingShareStatus, setIncomingShareStatus] = useState('idle'); // 'idle' | 'loading' | 'ready'
+  const [shareRetryNonce, setShareRetryNonce] = useState(0);
   const [receiverTargetId, setReceiverTargetId] = useState(activePlanId);
   const [applySharedName, setApplySharedName] = useState(true);
   const initialActivePlanRef = useRef(activePlanId);
@@ -241,34 +264,72 @@ export function PlanShareSlot({
     if (typeof window === 'undefined' || hasDecodedInitialShareRef.current) {
       return;
     }
-    if (loadingCampus || !Array.isArray(subjects) || subjects.length === 0) {
+
+    const currentHref = window.location.href;
+    const inspected = inspectShareUrl(currentHref);
+    if (!inspected.hasShareParam) {
+      return;
+    }
+    if (!inspected.ok) {
+      hasDecodedInitialShareRef.current = true;
+      setIncomingShare({
+        hasShareParam: true,
+        ok: false,
+        data: null,
+        error: inspected.error,
+      });
+      setIncomingShareStatus('ready');
+      return;
+    }
+
+    if (loadingCampus) {
+      setIncomingShareStatus('loading');
       return;
     }
 
     let cancelled = false;
-    const currentHref = window.location.href;
+    setIncomingShareStatus('loading');
 
     decodePlanFromUrlWithManifest(currentHref, {
       subjects,
       manifest,
       semesterId,
+      activeCampusCode: campusCode,
       loadCampusCatalog,
-    }).then((decoded) => {
-      if (cancelled) {
-        return;
-      }
-      hasDecodedInitialShareRef.current = true;
-      if (decoded.hasShareParam) {
-        setIncomingShare(decoded);
-        setReceiverTargetId(initialActivePlanRef.current);
-        setApplySharedName(true);
-      }
-    });
+    })
+      .then((decoded) => {
+        if (cancelled) {
+          return;
+        }
+        hasDecodedInitialShareRef.current = true;
+        if (decoded.hasShareParam) {
+          setIncomingShare(decoded);
+          setReceiverTargetId(initialActivePlanRef.current);
+          setApplySharedName(true);
+          setIncomingShareStatus('ready');
+        } else {
+          setIncomingShareStatus('idle');
+        }
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        hasDecodedInitialShareRef.current = true;
+        setIncomingShare({
+          hasShareParam: true,
+          ok: false,
+          data: null,
+          error: 'ไม่สามารถโหลดข้อมูลรายวิชาจากลิงก์แชร์ได้ กรุณาลองใหม่อีกครั้ง',
+          retryable: true,
+        });
+        setIncomingShareStatus('ready');
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [loadingCampus, subjects, manifest, semesterId]);
+  }, [loadingCampus, subjects, manifest, semesterId, campusCode, shareRetryNonce]);
 
   useEffect(
     () => () => {
@@ -318,7 +379,10 @@ export function PlanShareSlot({
     if (!friendPlan || !freeSlotResult) {
       return null;
     }
-    return buildWeeklyComparisonGrid(plans[freeMyPlanId], friendPlan, freeSlotResult.days);
+    return buildWeeklyComparisonGrid(plans[freeMyPlanId], friendPlan, freeSlotResult.days, {
+      dayStart: freeSlotResult.dayStart,
+      dayEnd: freeSlotResult.dayEnd,
+    });
   }, [plans, freeMyPlanId, friendPlan, freeSlotResult]);
 
   const activeGridCell = useMemo(() => {
@@ -514,30 +578,38 @@ export function PlanShareSlot({
     }
 
     setFriendLoadError('');
-    const decoded = await decodePlanFromUrlWithManifest(trimmed, {
-      subjects,
-      manifest,
-      semesterId,
-      loadCampusCatalog,
-    });
-    if (!decoded.hasShareParam) {
-      setFriendLoadError('ไม่พบพารามิเตอร์ ?sharePlan=... ในลิงก์ที่วาง');
-      return;
-    }
-    if (!decoded.ok) {
-      setFriendLoadError(decoded.error || 'ไม่สามารถอ่านลิงก์แชร์ของเพื่อนได้');
-      return;
-    }
+    setIsLoadingFriendLink(true);
+    try {
+      const decoded = await decodePlanFromUrlWithManifest(trimmed, {
+        subjects,
+        manifest,
+        semesterId,
+        activeCampusCode: campusCode,
+        loadCampusCatalog,
+      });
+      if (!decoded.hasShareParam) {
+        setFriendLoadError('ไม่พบพารามิเตอร์ ?sharePlan=... ในลิงก์ที่วาง');
+        return;
+      }
+      if (!decoded.ok) {
+        setFriendLoadError(decoded.error || 'ไม่สามารถอ่านลิงก์แชร์ของเพื่อนได้');
+        return;
+      }
 
-    setFriendPlan({
-      name: decoded.data.planName || 'แผนของเพื่อน',
-      source: 'link',
-      courses: decoded.data.courses,
-      stats: decoded.data.stats,
-      missingCourses: decoded.data.missingCourses || [],
-    });
-    setSelectedGridCell(null);
-    setFriendLoadError('');
+      setFriendPlan({
+        name: decoded.data.planName || 'แผนของเพื่อน',
+        source: 'link',
+        courses: decoded.data.courses,
+        stats: decoded.data.stats,
+        missingCourses: decoded.data.missingCourses || [],
+      });
+      setSelectedGridCell(null);
+      setFriendLoadError('');
+    } catch {
+      setFriendLoadError('ไม่สามารถโหลดข้อมูลรายวิชาจากลิงก์แชร์ของเพื่อนได้ กรุณาลองใหม่');
+    } finally {
+      setIsLoadingFriendLink(false);
+    }
   }
 
   async function handleLoadFriendJsonFile(e) {
@@ -627,9 +699,18 @@ export function PlanShareSlot({
     }, 2000);
   }
 
+  function handleRetrySharedPlan() {
+    hasDecodedInitialShareRef.current = false;
+    setIncomingShare(null);
+    setIncomingShareStatus('loading');
+    setShareRetryNonce((prev) => prev + 1);
+  }
+
   function handleDismissSharedPlan() {
+    hasDecodedInitialShareRef.current = true;
     clearShareParamFromUrl();
     setIncomingShare(null);
+    setIncomingShareStatus('idle');
   }
 
   function handleSaveSharedPlan() {
@@ -639,7 +720,10 @@ export function PlanShareSlot({
     }
 
     clearMessages();
-    const { planName, courses } = incomingShare.data;
+    const { planName, courses, matchedSubjects } = incomingShare.data;
+    if (typeof onRegisterKnownSubjects === 'function' && Array.isArray(matchedSubjects)) {
+      onRegisterKnownSubjects(matchedSubjects);
+    }
     const result = importPlanJson(
       receiverTargetId,
       {
@@ -661,8 +745,10 @@ export function PlanShareSlot({
     }
 
     switchPlan(receiverTargetId);
+    hasDecodedInitialShareRef.current = true;
     clearShareParamFromUrl();
     setIncomingShare(null);
+    setIncomingShareStatus('idle');
     setFeedback(`บันทึกแผนที่เพื่อนแชร์ลงแผน ${receiverTargetId} (${result.courseCount} วิชา) แล้ว`);
   }
 
@@ -1197,8 +1283,12 @@ export function PlanShareSlot({
                       placeholder="วางลิงก์ ?sharePlan=... ของเพื่อน"
                       aria-label="วางลิงก์แชร์ของเพื่อนเพื่อเทียบคาบว่าง"
                     />
-                    <button type="submit" className="part4-btn-sm is-primary">
-                      โหลด
+                    <button
+                      type="submit"
+                      className="part4-btn-sm is-primary"
+                      disabled={isLoadingFriendLink}
+                    >
+                      {isLoadingFriendLink ? 'กำลังโหลด...' : 'โหลด'}
                     </button>
                     <input
                       ref={friendFileInputRef}
@@ -1653,7 +1743,7 @@ export function PlanShareSlot({
         </div>
       )}
 
-      {incomingShare && (
+      {(incomingShareStatus === 'loading' || incomingShare) && (
         <div
           className="part4-modal-backdrop"
           role="presentation"
@@ -1681,10 +1771,34 @@ export function PlanShareSlot({
               </button>
             </div>
 
-            {!incomingShare.ok ? (
+            {incomingShareStatus === 'loading' || !incomingShare ? (
+              <>
+                <div className="part4-status-note" role="status" aria-live="polite">
+                  กำลังโหลดข้อมูลรายวิชาจากลิงก์แชร์...
+                </div>
+                <div className="part4-modal-actions">
+                  <button
+                    type="button"
+                    className="part4-btn-sm"
+                    onClick={handleDismissSharedPlan}
+                  >
+                    ยกเลิก
+                  </button>
+                </div>
+              </>
+            ) : !incomingShare.ok ? (
               <>
                 <div className="part4-receiver-error">{incomingShare.error}</div>
                 <div className="part4-modal-actions">
+                  {incomingShare.retryable && (
+                    <button
+                      type="button"
+                      className="part4-btn-sm"
+                      onClick={handleRetrySharedPlan}
+                    >
+                      ลองใหม่
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="part4-btn-sm is-primary"

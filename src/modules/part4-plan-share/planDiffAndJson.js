@@ -482,13 +482,29 @@ function mergeIntervals(intervals) {
  */
 export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
   const dayStart = Number.isFinite(Number(options.dayStart)) ? Number(options.dayStart) : 480;
-  const dayEnd = Number.isFinite(Number(options.dayEnd)) ? Number(options.dayEnd) : 1200;
+  const hasExplicitDayEnd = Number.isFinite(Number(options.dayEnd));
+  const baseDayEnd = hasExplicitDayEnd ? Number(options.dayEnd) : 1260;
   const minSlotMinutes = Number.isFinite(Number(options.minSlotMinutes))
     ? Math.max(1, Number(options.minSlotMinutes))
     : 30;
 
   const myExtracted = extractPlanDaySlots(myPlan);
   const friendExtracted = extractPlanDaySlots(friendPlan);
+
+  let effectiveDayEnd = baseDayEnd;
+  if (!hasExplicitDayEnd) {
+    let maxSlotEnd = baseDayEnd;
+    for (const daySlots of [...myExtracted.byDay.values(), ...friendExtracted.byDay.values()]) {
+      for (const item of daySlots) {
+        if (item.end > maxSlotEnd) {
+          maxSlotEnd = item.end;
+        }
+      }
+    }
+    if (maxSlotEnd > baseDayEnd) {
+      effectiveDayEnd = Math.min(1440, Math.ceil(maxSlotEnd / 60) * 60);
+    }
+  }
 
   const activeDayIds = [0, 1, 2, 3, 4];
   for (const weekendId of [5, 6]) {
@@ -510,7 +526,7 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
     const clampedBusy = [...myDaySlots, ...friendDaySlots]
       .map((s) => ({
         start: Math.max(dayStart, s.start),
-        end: Math.min(dayEnd, s.end),
+        end: Math.min(effectiveDayEnd, s.end),
       }))
       .filter((s) => s.end > s.start);
 
@@ -532,13 +548,13 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
       cursor = Math.max(cursor, busy.end);
     }
 
-    if (dayEnd - cursor >= minSlotMinutes) {
-      const durationMinutes = dayEnd - cursor;
+    if (effectiveDayEnd - cursor >= minSlotMinutes) {
+      const durationMinutes = effectiveDayEnd - cursor;
       freeSlots.push({
         start: cursor,
-        end: dayEnd,
+        end: effectiveDayEnd,
         durationMinutes,
-        label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(dayEnd)}`,
+        label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(effectiveDayEnd)}`,
         durationLabel: formatDurationThai(durationMinutes),
       });
     }
@@ -598,8 +614,8 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
 
   return {
     dayStart,
-    dayEnd,
-    dayWindowLabel: `${formatMinutesToTime(dayStart)}–${formatMinutesToTime(dayEnd)}`,
+    dayEnd: effectiveDayEnd,
+    dayWindowLabel: `${formatMinutesToTime(dayStart)}–${formatMinutesToTime(effectiveDayEnd)}`,
     minSlotMinutes,
     days,
     totalFreeSlots,

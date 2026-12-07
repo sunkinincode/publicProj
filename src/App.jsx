@@ -100,6 +100,7 @@ export default function App() {
         nameEn: subject.nameEn,
         creditNum: subject.creditNum,
         campus: subject.campus,
+        campusCode: subject.campusCode,
         prerequisites: subject.prerequisites,
         sec: section.sec,
         section,
@@ -109,6 +110,24 @@ export default function App() {
         return prev.map((item) => (item.subjectId === subject.id ? nextCourse : item));
       }
       return [...prev, nextCourse];
+    });
+  }, []);
+
+  const handleRegisterKnownSubjects = useCallback((subjectList) => {
+    if (!Array.isArray(subjectList) || subjectList.length === 0) {
+      return;
+    }
+    setKnownSubjectsById((prev) => {
+      let next = null;
+      for (const subj of subjectList) {
+        if (subj && typeof subj.id === 'string' && subj.id && !prev.has(subj.id)) {
+          if (!next) {
+            next = new Map(prev);
+          }
+          next.set(subj.id, subj);
+        }
+      }
+      return next || prev;
     });
   }, []);
 
@@ -137,7 +156,9 @@ export default function App() {
             subjects={timetableSubjects}
             manifest={manifest}
             semesterId={semesterId}
+            campusCode={campusCode}
             loadingCampus={loadingCampus}
+            onRegisterKnownSubjects={handleRegisterKnownSubjects}
           />
           <ExportSlot enrolledCourses={enrolledCourses} />
         </div>
