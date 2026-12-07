@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadCampusCatalog, loadCatalogManifest } from './data/catalogLoader';
 import { TopbarExtras } from './modules/part1-ui/TopbarExtras';
 import { ThemePanelSlot } from './modules/part1-ui/ThemePanelSlot';
@@ -17,6 +17,7 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [enrolledCourses, setEnrolledCourses] = useState([]);
+  const hydratedCampusFilesRef = useRef(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -75,6 +76,89 @@ export default function App() {
     };
   }, [manifest, semesterId, campusCode, reloadTick]);
 
+  useEffect(() => {
+    if (!manifest || loadingCampus || enrolledCourses.length === 0) {
+      return;
+    }
+
+    const missingCourses = enrolledCourses.filter(
+      (course) => course?.subjectId && !knownSubjectsById.has(course.subjectId)
+    );
+    if (missingCourses.length === 0) {
+      return;
+    }
+
+    const activeSem =
+      manifest.semesters?.find((s) => s.id === semesterId) ||
+      manifest.semesters?.find((s) => s.id === manifest.defaultSemester) ||
+      manifest.semesters?.[0];
+    if (!activeSem || !Array.isArray(activeSem.campuses) || activeSem.campuses.length === 0) {
+      return;
+    }
+
+    const hintedCodes = new Set();
+    let hasMissingCampusHint = false;
+    for (const course of missingCourses) {
+      const cCode = typeof course.campusCode === 'string' ? course.campusCode.trim() : '';
+      if (cCode && cCode !== campusCode) {
+        hintedCodes.add(cCode);
+      } else if (!cCode) {
+        hasMissingCampusHint = true;
+      }
+    }
+
+    const targetCampuses = activeSem.campuses.filter((campus) => {
+      if (!campus?.file || hydratedCampusFilesRef.current.has(campus.file)) {
+        return false;
+      }
+      if (campus.code === campusCode) {
+        return false;
+      }
+      return hasMissingCampusHint || hintedCodes.has(campus.code);
+    });
+
+    if (targetCampuses.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    Promise.allSettled(targetCampuses.map((campus) => loadCampusCatalog(campus.file))).then(
+      (settled) => {
+        if (cancelled) {
+          return;
+        }
+        const collected = [];
+        settled.forEach((entry, idx) => {
+          if (entry.status !== 'fulfilled') {
+            return;
+          }
+          hydratedCampusFilesRef.current.add(targetCampuses[idx].file);
+          if (Array.isArray(entry.value?.subjects)) {
+            collected.push(...entry.value.subjects);
+          }
+        });
+        if (collected.length > 0) {
+          setKnownSubjectsById((prev) => {
+            let next = null;
+            for (const subj of collected) {
+              if (subj && typeof subj.id === 'string' && subj.id && !prev.has(subj.id)) {
+                if (!next) {
+                  next = new Map(prev);
+                }
+                next.set(subj.id, subj);
+              }
+            }
+            return next || prev;
+          });
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [manifest, semesterId, campusCode, loadingCampus, enrolledCourses, knownSubjectsById]);
+
   const timetableSubjects = useMemo(() => {
     const merged = new Map(subjects.map((s) => [s.id, s]));
     for (const enrolled of enrolledCourses) {
@@ -131,6 +215,12 @@ export default function App() {
     });
   }, []);
 
+  const handleRetryCatalog = useCallback(() => {
+    setLoadError(null);
+    setLoadingCampus(true);
+    setReloadTick((n) => n + 1);
+  }, []);
+
   function handleRemoveCourse(subjectId) {
     setEnrolledCourses((prev) => prev.filter((item) => item.subjectId !== subjectId));
   }
@@ -158,6 +248,8 @@ export default function App() {
             semesterId={semesterId}
             campusCode={campusCode}
             loadingCampus={loadingCampus}
+            catalogLoadError={loadError}
+            onRetryCatalog={handleRetryCatalog}
             onRegisterKnownSubjects={handleRegisterKnownSubjects}
           />
           <ExportSlot enrolledCourses={enrolledCourses} />
@@ -175,7 +267,7 @@ export default function App() {
           loadError={loadError}
           onChangeSemester={setSemesterId}
           onChangeCampus={setCampusCode}
-          onRetryLoad={() => setReloadTick((n) => n + 1)}
+          onRetryLoad={handleRetryCatalog}
           enrolledCourses={enrolledCourses}
           onToggleCourseSec={handleToggleCourseSec}
         />

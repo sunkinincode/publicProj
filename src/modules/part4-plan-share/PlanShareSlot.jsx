@@ -179,6 +179,8 @@ export function PlanShareSlot({
   semesterId = '2569-2',
   campusCode = '',
   loadingCampus = false,
+  catalogLoadError = null,
+  onRetryCatalog = null,
   onRegisterKnownSubjects = null,
 }) {
   const {
@@ -287,6 +289,19 @@ export function PlanShareSlot({
       return;
     }
 
+    if (catalogLoadError || (!manifest && (!Array.isArray(subjects) || subjects.length === 0))) {
+      hasDecodedInitialShareRef.current = true;
+      setIncomingShare({
+        hasShareParam: true,
+        ok: false,
+        data: null,
+        error: 'ไม่สามารถโหลดฐานข้อมูลรายวิชาได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่',
+        retryable: true,
+      });
+      setIncomingShareStatus('ready');
+      return;
+    }
+
     let cancelled = false;
     setIncomingShareStatus('loading');
 
@@ -329,7 +344,7 @@ export function PlanShareSlot({
     return () => {
       cancelled = true;
     };
-  }, [loadingCampus, subjects, manifest, semesterId, campusCode, shareRetryNonce]);
+  }, [loadingCampus, catalogLoadError, subjects, manifest, semesterId, campusCode, shareRetryNonce]);
 
   useEffect(
     () => () => {
@@ -703,6 +718,9 @@ export function PlanShareSlot({
     hasDecodedInitialShareRef.current = false;
     setIncomingShare(null);
     setIncomingShareStatus('loading');
+    if ((catalogLoadError || !manifest) && typeof onRetryCatalog === 'function') {
+      onRetryCatalog();
+    }
     setShareRetryNonce((prev) => prev + 1);
   }
 

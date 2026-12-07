@@ -8,6 +8,11 @@ export const DEFAULT_ACTIVE_PLAN_ID = 'A';
 export const PLAN_STORAGE_KEY = 'psu-timetable:part4:multi-plan:v1';
 export const PLAN_SCHEMA_VERSION = 1;
 export const MAX_PLAN_NAME_LENGTH = 40;
+export const MAX_PLAN_COURSES = 60;
+export const MAX_SLOTS_PER_COURSE = 30;
+export const MAX_PREREQUISITES_PER_COURSE = 20;
+
+const SIS_URL_PREFIX = 'https://sis.psu.ac.th/';
 
 export const DEFAULT_PLAN_NAMES = {
   A: 'แผน A (แผนหลัก)',
@@ -24,27 +29,112 @@ export function isValidPlanId(planId) {
   return typeof planId === 'string' && PLAN_IDS.includes(planId);
 }
 
+function sanitizeSafeSisUrl(value) {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.startsWith(SIS_URL_PREFIX) ? trimmed : undefined;
+}
+
+function sanitizeSlot(slot) {
+  if (!slot || typeof slot !== 'object' || Array.isArray(slot)) {
+    return null;
+  }
+  const day = Number(slot.day);
+  const start = Number(slot.start);
+  const end = Number(slot.end);
+  if (
+    !Number.isInteger(day) ||
+    day < 0 ||
+    day > 6 ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end > 1440 ||
+    start > end
+  ) {
+    return null;
+  }
+
+  const sanitized = { day, start, end };
+  if (typeof slot.dayName === 'string') {
+    sanitized.dayName = slot.dayName;
+  }
+  if (typeof slot.timeText === 'string') {
+    sanitized.timeText = slot.timeText;
+  }
+  return sanitized;
+}
+
+function sanitizeSection(rawSection, fallbackSec = '') {
+  const secObj =
+    rawSection && typeof rawSection === 'object' && !Array.isArray(rawSection) ? rawSection : {};
+  const secValue =
+    typeof secObj.sec === 'string' && secObj.sec.trim() ? secObj.sec.trim() : String(fallbackSec || '');
+  const sanitized = {
+    sec: secValue,
+    slots: Array.isArray(secObj.slots)
+      ? secObj.slots
+          .slice(0, MAX_SLOTS_PER_COURSE)
+          .map((slot) => sanitizeSlot(slot))
+          .filter(Boolean)
+      : [],
+  };
+
+  for (const field of ['seats', 'group', 'dayTime', 'room', 'midterm', 'final']) {
+    if (typeof secObj[field] === 'string') {
+      sanitized[field] = secObj[field];
+    }
+  }
+  for (const flagField of ['isRestrictedGroup', 'isOnline']) {
+    if (typeof secObj[flagField] === 'boolean') {
+      sanitized[flagField] = secObj[flagField];
+    }
+  }
+  return sanitized;
+}
+
+function buildAllowlistedCourse(raw, section) {
+  const creditNum = Number(raw.creditNum);
+  const out = {
+    subjectId: typeof raw.subjectId === 'string' ? raw.subjectId.trim() : '',
+    code: typeof raw.code === 'string' ? raw.code.trim() : '',
+    creditNum: Number.isFinite(creditNum) && creditNum >= 0 ? creditNum : 0,
+    prerequisites: Array.isArray(raw.prerequisites)
+      ? raw.prerequisites
+          .filter((p) => typeof p === 'string')
+          .slice(0, MAX_PREREQUISITES_PER_COURSE)
+      : [],
+    sec:
+      typeof raw.sec === 'string' && raw.sec.trim()
+        ? raw.sec.trim()
+        : section.sec,
+    section,
+  };
+
+  for (const field of ['nameTh', 'nameEn', 'campus', 'campusCode', 'semester']) {
+    if (typeof raw[field] === 'string') {
+      out[field] = raw[field];
+    }
+  }
+  const safeUrl = sanitizeSafeSisUrl(raw.url);
+  if (safeUrl) {
+    out.url = safeUrl;
+  }
+  return out;
+}
+
 /**
  * Deep-clones a single enrolled course object so plans never share mutable references.
+ * Uses strict field allowlists to strip PII and untrusted properties.
  * @param {object} course
  * @returns {object}
  */
 export function cloneCourse(course) {
-  const { desc: _desc, descriptionTh: _descriptionTh, ...restCourse } =
-    course && typeof course === 'object' ? course : {};
-  const rawSection =
-    restCourse.section && typeof restCourse.section === 'object' ? restCourse.section : {};
-  const { instructors: _instructors, ...restSection } = rawSection;
-  return {
-    ...restCourse,
-    prerequisites: Array.isArray(restCourse.prerequisites) ? [...restCourse.prerequisites] : [],
-    section: {
-      ...restSection,
-      slots: Array.isArray(restSection.slots)
-        ? restSection.slots.map((slot) => (slot && typeof slot === 'object' ? { ...slot } : slot))
-        : [],
-    },
-  };
+  const safeCourse = course && typeof course === 'object' && !Array.isArray(course) ? course : {};
+  const sanitizedSection = sanitizeSection(safeCourse.section, safeCourse.sec);
+  return buildAllowlistedCourse(safeCourse, sanitizedSection);
 }
 
 /**
@@ -60,13 +150,13 @@ export function cloneCourses(courses) {
 }
 
 /**
- * Validates and normalizes a single enrolled course entry.
+ * Validates and normalizes a single enrolled course entry using a strict allowlist.
  * Drops malformed entries safely.
  * @param {unknown} item
  * @returns {object|null}
  */
 export function normalizeCourse(item) {
-  if (!item || typeof item !== 'object') {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
     return null;
   }
 
@@ -79,37 +169,19 @@ export function normalizeCourse(item) {
     typeof sec !== 'string' ||
     !sec.trim() ||
     !section ||
-    typeof section !== 'object'
+    typeof section !== 'object' ||
+    Array.isArray(section)
   ) {
     return null;
   }
 
-  const normalizedSlots = Array.isArray(section.slots)
-    ? section.slots
-        .filter((slot) => slot && typeof slot === 'object')
-        .map((slot) => ({ ...slot }))
-    : [];
-
-  const { desc: _desc, descriptionTh: _descriptionTh, ...restItem } = item;
-  const { instructors: _instructors, ...restSection } = section;
-
-  return {
-    ...restItem,
-    creditNum: Number.isFinite(Number(restItem.creditNum)) ? Number(restItem.creditNum) : 0,
-    prerequisites: Array.isArray(restItem.prerequisites)
-      ? restItem.prerequisites.filter((p) => typeof p === 'string')
-      : [],
-    section: {
-      ...restSection,
-      sec: typeof restSection.sec === 'string' && restSection.sec.trim() ? restSection.sec : sec,
-      slots: normalizedSlots,
-    },
-  };
+  const sanitizedSection = sanitizeSection(section, sec.trim());
+  return buildAllowlistedCourse(item, sanitizedSection);
 }
 
 /**
- * Normalizes an array of courses, removing duplicates by subjectId (keeping last)
- * and dropping malformed items.
+ * Normalizes an array of courses, removing duplicates by subjectId (keeping last),
+ * capping total entries at MAX_PLAN_COURSES, and dropping malformed items.
  * @param {unknown} courses
  * @returns {object[]}
  */
@@ -121,6 +193,9 @@ function normalizeCoursesList(courses) {
   for (const rawItem of courses) {
     const normalized = normalizeCourse(rawItem);
     if (normalized) {
+      if (!bySubject.has(normalized.subjectId) && bySubject.size >= MAX_PLAN_COURSES) {
+        continue;
+      }
       bySubject.set(normalized.subjectId, normalized);
     }
   }

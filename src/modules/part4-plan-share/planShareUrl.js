@@ -9,8 +9,19 @@ import {
 export const SHARE_PARAM_KEY = 'sharePlan';
 export const SHARE_PAYLOAD_VERSION = 1;
 export const MAX_SHARE_TOKEN_LENGTH = 4096;
+export const MAX_SHARE_COURSES = 50;
 export const DEFAULT_FALLBACK_BASE_URL = 'http://localhost:5173';
 export const SHARE_BASE_URL_STORAGE_KEY = 'psu-timetable:part4:share-base-url:v1';
+
+const CAMPUS_CODE_PATTERN = /^[0-9A-Za-z_-]{1,8}$/;
+
+function sanitizeCampusCode(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  return CAMPUS_CODE_PATTERN.test(trimmed) ? trimmed : '';
+}
 
 function encodeBytesToBase64(bytes) {
   if (typeof Buffer === 'function') {
@@ -262,7 +273,7 @@ export function encodePlanToUrl(plan, optionsOrBaseUrl) {
       continue;
     }
     seen.add(id);
-    const campusCode = typeof item?.campusCode === 'string' ? item.campusCode.trim() : '';
+    const campusCode = sanitizeCampusCode(item?.campusCode);
     compactCourses.push(campusCode ? [id, sec, campusCode] : [id, sec]);
   }
 
@@ -405,6 +416,15 @@ function parseSharePayload(urlOrSearch) {
     };
   }
 
+  if (parsed.c.length > MAX_SHARE_COURSES) {
+    return {
+      hasShareParam: true,
+      ok: false,
+      parsed: null,
+      error: `จำนวนรายวิชาในลิงก์แชร์เกินขีดจำกัดที่รองรับ (สูงสุด ${MAX_SHARE_COURSES} วิชา)`,
+    };
+  }
+
   return {
     hasShareParam: true,
     ok: true,
@@ -455,7 +475,7 @@ export function inspectShareUrl(urlOrSearch) {
     }
     const rawKey = typeof entry[0] === 'string' ? entry[0].trim() : '';
     const rawSec = typeof entry[1] === 'string' ? entry[1].trim() : '';
-    const rawCampus = typeof entry[2] === 'string' && entry[2].trim() ? entry[2].trim() : null;
+    const rawCampus = sanitizeCampusCode(entry[2]) || null;
     if (rawKey && rawSec) {
       entries.push({ rawKey, rawSec, campusCode: rawCampus });
     }
@@ -543,8 +563,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
 
     const rawKey = typeof entry[0] === 'string' ? entry[0].trim() : '';
     const rawSec = typeof entry[1] === 'string' ? entry[1].trim() : '';
-    const entryCampusCode =
-      typeof entry[2] === 'string' && entry[2].trim() ? entry[2].trim() : '';
+    const entryCampusCode = sanitizeCampusCode(entry[2]);
     if (!rawKey || !rawSec) {
       missingCourses.push({
         subjectKey: rawKey || '(ไม่ระบุ)',

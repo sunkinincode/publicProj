@@ -10,6 +10,8 @@ import {
 export const PLAN_EXPORT_FORMAT = 'psu-timetable-plan-json';
 export const PLAN_EXPORT_VERSION = 1;
 export const MAX_IMPORT_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_IMPORT_COURSES = 60;
+export const MAX_SLOTS_PER_COURSE = 30;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -248,16 +250,29 @@ function validateImportedCourse(rawCourse, index) {
     if (!Array.isArray(rawCourse.section.slots)) {
       return { ok: false, error: `${rowLabel} มีรูปแบบ slots ไม่ใช่อาร์เรย์` };
     }
+    if (rawCourse.section.slots.length > MAX_SLOTS_PER_COURSE) {
+      return {
+        ok: false,
+        error: `${rowLabel} มีจำนวนคาบเรียนเกินขีดจำกัด (สูงสุด ${MAX_SLOTS_PER_COURSE} คาบ)`,
+      };
+    }
     for (let sIdx = 0; sIdx < rawCourse.section.slots.length; sIdx += 1) {
       const slot = rawCourse.section.slots[sIdx];
       if (!isPlainObject(slot)) {
         return { ok: false, error: `${rowLabel} มีข้อมูลคาบเรียน (slot ${sIdx + 1}) ไม่ถูกต้อง` };
       }
+      const day = Number(slot.day);
+      const start = Number(slot.start);
+      const end = Number(slot.end);
       if (
-        !Number.isFinite(Number(slot.day)) ||
-        !Number.isFinite(Number(slot.start)) ||
-        !Number.isFinite(Number(slot.end)) ||
-        Number(slot.start) > Number(slot.end)
+        !Number.isInteger(day) ||
+        day < 0 ||
+        day > 6 ||
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        end > 1440 ||
+        start > end
       ) {
         return {
           ok: false,
@@ -351,6 +366,14 @@ export function parsePlanImportJson(rawText) {
 
   if (!Array.isArray(parsed.courses)) {
     return { ok: false, data: null, error: 'ไม่พบรายการรายวิชา (courses) ในรูปแบบอาร์เรย์' };
+  }
+
+  if (parsed.courses.length > MAX_IMPORT_COURSES) {
+    return {
+      ok: false,
+      data: null,
+      error: `จำนวนรายวิชาในไฟล์เกินขีดจำกัดที่รองรับ (สูงสุด ${MAX_IMPORT_COURSES} วิชา)`,
+    };
   }
 
   const bySubject = new Map();
