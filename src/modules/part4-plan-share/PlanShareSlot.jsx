@@ -228,11 +228,12 @@ export function PlanShareSlot({
   // Tab 3: Backup, Restore JSON & Share Link / QR Code
   const [backupSubTab, setBackupSubTab] = useState('share'); // 'share' | 'json'
   const [sharePlanId, setSharePlanId] = useState(activePlanId);
+  const isLocalDev = useMemo(() => isLocalDevHost(), []);
   const [shareBaseUrl, setShareBaseUrl] = useState(
-    () => loadSavedShareBaseUrl() || getDefaultShareBaseUrl()
+    () => (isLocalDevHost() ? loadSavedShareBaseUrl() || getDefaultShareBaseUrl() : getDefaultShareBaseUrl())
   );
   const [isShareHostOpen, setIsShareHostOpen] = useState(
-    () => Boolean(loadSavedShareBaseUrl()) || isLocalDevHost()
+    () => isLocalDevHost()
   );
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef(null);
@@ -367,10 +368,11 @@ export function PlanShareSlot({
   const sourceCourses = sourcePlan?.courses || [];
 
   const defaultShareBaseUrl = useMemo(() => getDefaultShareBaseUrl(), []);
+  const effectiveShareBaseUrl = isLocalDev ? shareBaseUrl : defaultShareBaseUrl;
 
   const shareResult = useMemo(
-    () => encodePlanToUrl(plans[sharePlanId], { baseUrl: shareBaseUrl }),
-    [plans, sharePlanId, shareBaseUrl]
+    () => encodePlanToUrl(plans[sharePlanId], { baseUrl: effectiveShareBaseUrl }),
+    [plans, sharePlanId, effectiveShareBaseUrl]
   );
 
   const qrResult = useMemo(
@@ -1603,60 +1605,62 @@ export function PlanShareSlot({
                         </>
                       )}
 
-                      <div className="part4-share-host-wrap">
-                        <button
-                          type="button"
-                          className={`part4-share-host-toggle${
-                            isShareHostOpen || !shareResult.ok ? ' is-open' : ''
-                          }`}
-                          aria-expanded={isShareHostOpen || !shareResult.ok}
-                          onClick={() => setIsShareHostOpen((prev) => !prev)}
-                        >
-                          <span>ตั้งค่า Host / Base URL สำหรับแชร์</span>
-                          <span className="part4-collapse-chevron" aria-hidden="true">
-                            {isShareHostOpen || !shareResult.ok ? '▴' : '▾'}
-                          </span>
-                        </button>
+                      {isLocalDev && (
+                        <div className="part4-share-host-wrap">
+                          <button
+                            type="button"
+                            className={`part4-share-host-toggle${
+                              isShareHostOpen || !shareResult.ok ? ' is-open' : ''
+                            }`}
+                            aria-expanded={isShareHostOpen || !shareResult.ok}
+                            onClick={() => setIsShareHostOpen((prev) => !prev)}
+                          >
+                            <span>ตั้งค่า Host / Base URL สำหรับแชร์</span>
+                            <span className="part4-collapse-chevron" aria-hidden="true">
+                              {isShareHostOpen || !shareResult.ok ? '▴' : '▾'}
+                            </span>
+                          </button>
 
-                        {(isShareHostOpen || !shareResult.ok) && (
-                          <div className="part4-share-base-box">
-                            <div className="part4-share-base-row">
-                              <input
-                                id="part4ShareBaseUrl"
-                                type="text"
-                                className="part4-input part4-share-url-input"
-                                value={shareBaseUrl}
-                                onChange={(e) => {
-                                  const nextValue = e.target.value;
-                                  setShareBaseUrl(nextValue);
-                                  saveShareBaseUrl(nextValue);
-                                  setCopiedLink(false);
-                                }}
-                                placeholder="http://192.168.1.10:5173"
-                                aria-label="Host / Base URL สำหรับแชร์"
-                              />
-                              <button
-                                type="button"
-                                className="part4-btn-xs"
-                                disabled={
-                                  shareBaseUrl.trim().replace(/\/+$/, '') === defaultShareBaseUrl
-                                }
-                                onClick={() => {
-                                  clearSavedShareBaseUrl();
-                                  setShareBaseUrl(defaultShareBaseUrl);
-                                  setCopiedLink(false);
-                                }}
-                              >
-                                คืนค่าต้นทาง
-                              </button>
+                          {(isShareHostOpen || !shareResult.ok) && (
+                            <div className="part4-share-base-box">
+                              <div className="part4-share-base-row">
+                                <input
+                                  id="part4ShareBaseUrl"
+                                  type="text"
+                                  className="part4-input part4-share-url-input"
+                                  value={shareBaseUrl}
+                                  onChange={(e) => {
+                                    const nextValue = e.target.value;
+                                    setShareBaseUrl(nextValue);
+                                    saveShareBaseUrl(nextValue);
+                                    setCopiedLink(false);
+                                  }}
+                                  placeholder="http://192.168.1.10:5173"
+                                  aria-label="Host / Base URL สำหรับแชร์"
+                                />
+                                <button
+                                  type="button"
+                                  className="part4-btn-xs"
+                                  disabled={
+                                    shareBaseUrl.trim().replace(/\/+$/, '') === defaultShareBaseUrl
+                                  }
+                                  onClick={() => {
+                                    clearSavedShareBaseUrl();
+                                    setShareBaseUrl(defaultShareBaseUrl);
+                                    setCopiedLink(false);
+                                  }}
+                                >
+                                  คืนค่าต้นทาง
+                                </button>
+                              </div>
+                              <div className="part4-muted-hint">
+                                หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
+                                เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173</code>)
+                              </div>
                             </div>
-                            <div className="part4-muted-hint">
-                              หากสแกน QR ด้วยมือถือจากเครื่องอื่น ให้เปลี่ยน <code>localhost</code>{' '}
-                              เป็น IP เครื่องในวงเดียวกัน (เช่น <code>http://192.168.1.x:5173</code>)
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                   <div className="part4-pdpa-note" role="note">
