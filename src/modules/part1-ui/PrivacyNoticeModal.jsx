@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { closePrivacy, usePart1Appearance } from './themeStore';
+import { usePart1Theme } from './usePart1Theme';
+import iconCloseLight from './assets/icon-close-light.svg';
+import iconCloseDark from './assets/icon-close-dark.svg';
 
 const PRIVACY_ITEMS = [
   {
@@ -25,14 +26,19 @@ const PRIVACY_ITEMS = [
   },
 ];
 
+/**
+ * หน้าต่างชี้แจงนโยบาย PDPA (Zero-PII) และแหล่งที่มาของข้อมูลรายวิชา
+ */
 export function PrivacyNoticeModal() {
-  const { privacyOpen } = usePart1Appearance();
+  const { theme, isPrivacyModalOpen, closePrivacyModal } = usePart1Theme();
+  const isDark = theme === 'dark';
+
   const dialogRef = useRef(null);
   const closeBtnRef = useRef(null);
   const prevFocusedRef = useRef(null);
 
   useEffect(() => {
-    if (!privacyOpen) return undefined;
+    if (!isPrivacyModalOpen) return undefined;
 
     prevFocusedRef.current = document.activeElement;
     closeBtnRef.current?.focus();
@@ -40,7 +46,7 @@ export function PrivacyNoticeModal() {
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        closePrivacy();
+        closePrivacyModal();
         return;
       }
 
@@ -68,66 +74,77 @@ export function PrivacyNoticeModal() {
         prevFocusedRef.current.focus();
       }
     };
-  }, [privacyOpen]);
+  }, [isPrivacyModalOpen, closePrivacyModal]);
 
-  if (!privacyOpen || typeof document === 'undefined') {
-    return null;
-  }
+  if (!isPrivacyModalOpen) return null;
 
-  return createPortal(
-    <div className="p1-backdrop" role="presentation" onClick={closePrivacy}>
+  return (
+    <div
+      className="m1-modal-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) closePrivacyModal();
+      }}
+    >
       <div
         ref={dialogRef}
-        className="p1-modal p1-privacy-modal"
+        className="m1-modal-card m1-privacy-modal"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="p1PrivacyTitle"
-        onClick={(event) => event.stopPropagation()}
+        aria-labelledby="m1-privacy-modal-title"
       >
-        <div className="p1-modal-header">
+        <div className="m1-modal-header">
           <div>
-            <h2 id="p1PrivacyTitle" className="p1-modal-title">
+            <h2 id="m1-privacy-modal-title" className="m1-modal-title">
               นโยบาย PDPA และแหล่งที่มาของข้อมูล
             </h2>
-            <p className="p1-modal-subtitle">
+            <p className="m1-modal-subtitle">
               Zero-PII · ไม่ส่งข้อมูลออกนอกเครื่อง · อ้างอิงจากหน้าสาธารณะ sis.psu.ac.th
             </p>
           </div>
+
           <button
             ref={closeBtnRef}
             type="button"
-            className="p1-close-btn"
-            onClick={closePrivacy}
+            className="m1-icon-close-btn"
+            onClick={closePrivacyModal}
             aria-label="ปิดหน้าต่างนโยบาย PDPA"
           >
-            ×
+            <img
+              src={isDark ? iconCloseDark : iconCloseLight}
+              alt=""
+              width={18}
+              height={18}
+              aria-hidden="true"
+            />
           </button>
         </div>
 
-        <ul className="p1-guide-list p1-privacy-list">
+        <ul className="m1-privacy-list">
           {PRIVACY_ITEMS.map((item) => (
-            <li key={item.title} className="p1-privacy-item">
-              <div className="p1-guide-step-title">{item.title}</div>
-              <p className="p1-guide-step-desc">{item.desc}</p>
+            <li key={item.title} className="m1-privacy-item">
+              <div className="m1-privacy-item-title">{item.title}</div>
+              <p className="m1-privacy-item-desc">{item.desc}</p>
             </li>
           ))}
         </ul>
 
-        <div className="p1-modal-footer p1-privacy-footer">
+        <div className="m1-modal-divider" />
+
+        <div className="m1-modal-footer m1-privacy-footer">
           <a
-            className="p1-btn-secondary p1-privacy-sis-btn"
+            className="m1-btn-secondary"
             href="https://sis.psu.ac.th/explore/subject"
             target="_blank"
             rel="noopener noreferrer"
           >
-            เปิดหน้าค้นหารายวิชา PSU SIS
+            เปิดหน้าค้นหารายวิชา PSU SIS ↗
           </a>
-          <button type="button" className="p1-btn-primary" onClick={closePrivacy}>
+          <button type="button" className="m1-btn-primary" onClick={closePrivacyModal}>
             รับทราบ
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   );
 }

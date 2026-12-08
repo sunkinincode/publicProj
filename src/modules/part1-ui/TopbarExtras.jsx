@@ -1,163 +1,261 @@
-import React, { useEffect } from 'react';
-import {
-  initBackgroundHydration,
-  openBgPanel,
-  openGuide,
-  openPrivacy,
-  toggleBgPanel,
-  toggleThemeMode,
-  usePart1Appearance,
-} from './themeStore';
-import './part1.css';
+import React from 'react';
+import { ExportMenu } from './ExportMenu';
+import { usePart1Theme } from './usePart1Theme';
+import logoPsuLight from './assets/logo-psu-light.svg';
+import logoPsuDark from './assets/logo-psu-dark.svg';
+import iconSunLight from './assets/icon-sun-light.svg';
+import iconSunDark from './assets/icon-sun-dark.svg';
+import iconMoonLight from './assets/icon-moon-light.svg';
+import iconMoonDark from './assets/icon-moon-dark.svg';
+import './part1Theme.css';
 
-function PhotoIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <circle cx="8.5" cy="9.5" r="1.5" />
-      <path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" />
-    </svg>
-  );
-}
+const PLAN_IDS = ['A', 'B', 'C'];
 
-function SunIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2" />
-      <path d="M12 20v2" />
-      <path d="m4.93 4.93 1.41 1.41" />
-      <path d="m17.66 17.66 1.41 1.41" />
-      <path d="M2 12h2" />
-      <path d="M20 12h2" />
-      <path d="m6.34 17.66-1.41 1.41" />
-      <path d="m19.07 4.93-1.41 1.41" />
-    </svg>
-  );
-}
+/**
+ * ปุ่มสลับโหมดสีสว่าง / สีมืดแบบ Segmented Pill (ใช้ร่วมกันทั้ง Header และตั้งค่าบนมือถือ)
+ */
+export function ThemeToggle({ className = '' }) {
+  const { theme, setTheme } = usePart1Theme();
+  const isLight = theme === 'light';
 
-function MoonIcon() {
   return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
+    <div
+      className={`m1-theme-toggle${className ? ` ${className}` : ''}`}
+      role="group"
+      aria-label="เลือกโหมดสี"
     >
-      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-    </svg>
-  );
-}
+      <button
+        type="button"
+        className={`m1-theme-option${isLight ? ' is-active' : ''}`}
+        onClick={() => setTheme('light')}
+        aria-pressed={isLight}
+      >
+        <img
+          src={isLight ? iconSunLight : iconSunDark}
+          alt=""
+          width={14}
+          height={14}
+          aria-hidden="true"
+        />
+        <span>สว่าง</span>
+      </button>
 
-function ShieldIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-    </svg>
+      <button
+        type="button"
+        className={`m1-theme-option${!isLight ? ' is-active' : ''}`}
+        onClick={() => setTheme('dark')}
+        aria-pressed={!isLight}
+      >
+        <img
+          src={isLight ? iconMoonLight : iconMoonDark}
+          alt=""
+          width={14}
+          height={14}
+          aria-hidden="true"
+        />
+        <span>มืด</span>
+      </button>
+    </div>
   );
 }
 
 /**
- * โมดูลส่วนที่ 1 (คนที่ 1 - UI Shell & Theme/Background Lead):
- * ปุ่มควบคุมบนแถบด้านบน:
- * - ปุ่ม "วิธีใช้งาน" เปิดคู่มือสอนใช้ 4 ขั้นตอน
- * - ปุ่ม "PDPA & แหล่งข้อมูล" เปิดหน้าต่างนโยบายคุ้มครองข้อมูลส่วนบุคคล
- * - ปุ่ม "รูปพื้นหลัง" เปิดหน้าต่างตั้งค่าพื้นหลังและสีธีม
- * - ปุ่ม "โหมดมืด / โหมดสว่าง" สลับธีม Light / Matte Dark
+ * โลโก้แบรนด์ PSU Class Schedule และปุ่มเปิดคู่มือใช้งาน 4 ขั้นตอน
  */
-export function TopbarExtras() {
-  const { themeMode, bgImageUrl, bgPresetId, bgPanelOpen, guideOpen, privacyOpen } =
-    usePart1Appearance();
-
-  useEffect(() => {
-    initBackgroundHydration();
-  }, []);
-
-  const hasCustomBg = Boolean(bgImageUrl) || bgPresetId !== 'default';
-  const isDark = themeMode === 'dark';
+export function TopbarBrand() {
+  const { theme, openGuideModal } = usePart1Theme();
 
   return (
-    <div className="p1-topbar-actions" aria-label="เครื่องมือหน้าตาและคู่มือ">
+    <div className="m1-brand-wrap">
+      <img
+        src={theme === 'dark' ? logoPsuDark : logoPsuLight}
+        alt="PSU Class Schedule"
+        width={28}
+        height={28}
+        className="m1-brand-logo"
+      />
+      <h1 className="m1-brand-title">PSU Class Schedule</h1>
       <button
         type="button"
-        className={`p1-btn-guide${guideOpen ? ' is-active' : ''}`}
-        onClick={openGuide}
-        aria-haspopup="dialog"
-        aria-expanded={guideOpen}
+        className="m1-guide-pill"
+        onClick={openGuideModal}
+        title="เปิดคู่มือการใช้งาน 4 ขั้นตอน"
       >
         วิธีใช้งาน
       </button>
+    </div>
+  );
+}
 
+/**
+ * ปุ่มควบคุมหน้าตาเว็บใน Topbar (รูปพื้นหลัง + โหมดสว่าง/มืด)
+ */
+export function TopbarExtras() {
+  const { theme, toggleTheme, bgImage, bgPreset, openBgModal, isBgModalOpen } = usePart1Theme();
+  const hasCustomBg = Boolean(bgImage) || bgPreset !== 'default';
+
+  return (
+    <div className="m1-topbar-extras">
       <button
         type="button"
-        className={`p1-btn-topbar${privacyOpen ? ' is-open' : ''}`}
-        onClick={openPrivacy}
+        className={`m1-btn-secondary m1-bg-trigger${hasCustomBg ? ' has-active-bg' : ''}`}
+        onClick={openBgModal}
+        aria-expanded={isBgModalOpen}
         aria-haspopup="dialog"
-        aria-expanded={privacyOpen}
-        title="นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA) และแหล่งที่มาของข้อมูล"
+        title="เลือกสีพื้นหลังเว็บหรืออัปโหลดรูปภาพ (จำถาวรด้วย IndexedDB)"
       >
-        <ShieldIcon />
-        <span>PDPA &amp; แหล่งข้อมูล</span>
-      </button>
-
-      <button
-        type="button"
-        className={`p1-btn-topbar${bgPanelOpen ? ' is-open' : ''}`}
-        onClick={bgPanelOpen ? toggleBgPanel : openBgPanel}
-        aria-haspopup="dialog"
-        aria-expanded={bgPanelOpen}
-        title="เลือกสีพื้นหลัง ธีม หรืออัปโหลดรูปพื้นหลัง"
-      >
-        <PhotoIcon />
+        {hasCustomBg && <span className="m1-active-dot" aria-hidden="true" />}
         <span>รูปพื้นหลัง</span>
-        {hasCustomBg && <span className="p1-active-dot" aria-hidden="true" />}
       </button>
+
+      <ThemeToggle className="m1-desktop-only" />
 
       <button
         type="button"
-        className="p1-btn-topbar"
-        onClick={toggleThemeMode}
-        aria-pressed={isDark}
-        title={isDark ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืดถนอมสายตา'}
+        className="m1-mobile-theme-btn"
+        onClick={toggleTheme}
+        aria-label={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+        title={theme === 'dark' ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
       >
-        {isDark ? <SunIcon /> : <MoonIcon />}
-        <span>{isDark ? 'โหมดสว่าง' : 'โหมดมืด'}</span>
+        <img
+          src={theme === 'dark' ? iconSunLight : iconMoonLight}
+          alt=""
+          width={16}
+          height={16}
+          className={theme === 'dark' ? 'm1-icon-bright-dark' : undefined}
+          aria-hidden="true"
+        />
       </button>
     </div>
+  );
+}
+
+/**
+ * Topbar หลักตรงตาม Figma:
+ * - Desktop: แบรนด์ + วิธีใช้งาน | แท็บ แผน A / แผน B / แผน C | แชร์ + รูปพื้นหลัง + สว่าง/มืด + เซฟรูป / .ics
+ * - Mobile: โลโก้ + PSU Class Schedule | วิธีใช้งาน + ปุ่มสลับสว่าง/มืด
+ */
+export function FigmaTopbar({
+  activePlan = 'A',
+  plans = { A: [], B: [], C: [] },
+  onSelectPlan,
+  enrolledCourses = [],
+}) {
+  const {
+    theme,
+    toggleTheme,
+    bgImage,
+    bgPreset,
+    openGuideModal,
+    openBgModal,
+    openShareModal,
+    isBgModalOpen,
+    isShareModalOpen,
+  } = usePart1Theme();
+
+  const isDark = theme === 'dark';
+  const hasCustomBg = Boolean(bgImage) || bgPreset !== 'default';
+
+  return (
+    <header className="m1-topbar" role="banner">
+      {/* ฝั่งซ้าย: แบรนด์และคู่มือ (Desktop: รวมปุ่มวิธีใช้งานไว้ทางซ้าย) */}
+      <div className="m1-topbar-left">
+        <img
+          src={isDark ? logoPsuDark : logoPsuLight}
+          alt="PSU Class Schedule"
+          width={28}
+          height={28}
+          className="m1-brand-logo"
+        />
+        <h1 className="m1-brand-title">PSU Class Schedule</h1>
+        <button
+          type="button"
+          className="m1-guide-pill m1-desktop-only"
+          onClick={openGuideModal}
+          title="เปิดคู่มือการใช้งาน 4 ขั้นตอน"
+        >
+          วิธีใช้งาน
+        </button>
+      </div>
+
+      {/* ตรงกลาง (Desktop): แท็บสลับแผน A / B / C */}
+      <nav className="m1-plan-tabs m1-desktop-only" aria-label="แผนตารางเรียน">
+        {PLAN_IDS.map((planId) => {
+          const isActive = activePlan === planId;
+          const count = Array.isArray(plans?.[planId]) ? plans[planId].length : 0;
+          return (
+            <button
+              key={planId}
+              type="button"
+              className={`m1-plan-tab${isActive ? ' is-active' : ''}`}
+              aria-pressed={isActive}
+              onClick={() => onSelectPlan?.(planId)}
+              title={`สลับไปแผน ${planId}${count > 0 ? ` (${count} วิชา)` : ''}`}
+            >
+              แผน {planId}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* ฝั่งขวา (Desktop): แชร์, รูปพื้นหลัง, สว่าง/มืด, เซฟรูป / .ics */}
+      <div className="m1-topbar-right m1-desktop-only">
+        <button
+          type="button"
+          className="m1-btn-secondary"
+          onClick={openShareModal}
+          aria-expanded={isShareModalOpen}
+          aria-haspopup="dialog"
+          title="แชร์ตารางเรียนเป็นลิงก์หรือ QR Code"
+        >
+          แชร์
+        </button>
+
+        <button
+          type="button"
+          className={`m1-btn-secondary m1-bg-trigger${hasCustomBg ? ' has-active-bg' : ''}`}
+          onClick={openBgModal}
+          aria-expanded={isBgModalOpen}
+          aria-haspopup="dialog"
+          title="เลือกสีพื้นหลังเว็บหรืออัปโหลดรูปภาพ (จำถาวรด้วย IndexedDB)"
+        >
+          {hasCustomBg && <span className="m1-active-dot" aria-hidden="true" />}
+          <span>รูปพื้นหลัง</span>
+        </button>
+
+        <ThemeToggle />
+
+        <ExportMenu enrolledCourses={enrolledCourses} activePlan={activePlan} />
+      </div>
+
+      {/* ฝั่งขวา (Mobile): ปุ่มวิธีใช้งาน + ปุ่มสลับสว่าง/มืด */}
+      <div className="m1-mobile-header-actions">
+        <button
+          type="button"
+          className="m1-guide-pill"
+          onClick={openGuideModal}
+          title="เปิดคู่มือการใช้งาน 4 ขั้นตอน"
+        >
+          วิธีใช้งาน
+        </button>
+
+        <button
+          type="button"
+          className="m1-mobile-theme-btn"
+          onClick={toggleTheme}
+          aria-label={isDark ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+          title={isDark ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
+        >
+          <img
+            src={isDark ? iconSunLight : iconMoonLight}
+            alt=""
+            width={16}
+            height={16}
+            className={isDark ? 'm1-icon-bright-dark' : undefined}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+    </header>
   );
 }
