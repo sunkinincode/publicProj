@@ -9,18 +9,17 @@ export const DEFAULT_SEMESTER_END = '2027-03-05';
 export const CLASS_ALARM_OPTIONS = [
   { value: 0, label: 'ไม่แจ้งเตือน' },
   { value: 5, label: 'ก่อนเรียน 5 นาที' },
-  { value: 10, label: 'ก่อนเรียน 10 นาที' },
   { value: 15, label: 'ก่อนเรียน 15 นาที' },
   { value: 30, label: 'ก่อนเรียน 30 นาที' },
   { value: 60, label: 'ก่อนเรียน 1 ชั่วโมง' },
+  { value: 120, label: 'ก่อนเรียน 2 ชั่วโมง' },
 ];
 
 export const EXAM_ALARM_OPTIONS = [
-  { days: 1, label: '1 วัน' },
-  { days: 3, label: '3 วัน' },
-  { days: 5, label: '5 วัน' },
-  { days: 7, label: '1 สัปดาห์' },
-  { days: 14, label: '2 สัปดาห์' },
+  { value: 0, label: 'ไม่แจ้งเตือน' },
+  { value: 1, label: 'ก่อนสอบ 1 วัน' },
+  { value: 2, label: 'ก่อนสอบ 2 วัน' },
+  { value: 7, label: 'ก่อนสอบ 1 สัปดาห์' },
 ];
 
 const THAI_MONTHS = {
@@ -250,26 +249,26 @@ export function normalizeClassAlarmMinutes(value) {
 }
 
 /**
- * ควบคุมรายการแจ้งเตือนวันสอบล่วงหน้าให้อยู่ในช่วง 1–30 วัน เรียงจากน้อยไปมากและไม่ซ้ำ
+ * ควบคุมรายการแจ้งเตือนวันสอบล่วงหน้าให้อยู่ในช่วง 1–7 วัน เรียงจากน้อยไปมากและไม่ซ้ำ
  */
 export function normalizeExamAlarmDaysList(examAlarmDaysList, examAlarmDays = 1) {
   if (Array.isArray(examAlarmDaysList)) {
     const valid = new Set();
     examAlarmDaysList.forEach((item) => {
       const n = Math.floor(Number(item));
-      if (Number.isFinite(n) && n >= 1 && n <= 30) {
+      if (Number.isFinite(n) && n >= 1 && n <= 7) {
         valid.add(n);
       }
     });
     return Array.from(valid).sort((a, b) => a - b);
   }
   const legacy = Math.floor(Number(examAlarmDays));
-  return Number.isFinite(legacy) && legacy >= 1 && legacy <= 30 ? [legacy] : [];
+  return Number.isFinite(legacy) && legacy >= 1 && legacy <= 7 ? [legacy] : [];
 }
 
 function formatClassAlarmText(minutes, code, room) {
-  if (minutes === 60) {
-    return `อีก 1 ชั่วโมงจะถึงเวลาเรียน ${code} (${room})`;
+  if (minutes % 60 === 0) {
+    return `อีก ${minutes / 60} ชั่วโมงจะถึงเวลาเรียน ${code} (${room})`;
   }
   return `อีก ${minutes} นาทีจะถึงเวลาเรียน ${code} (${room})`;
 }
@@ -388,9 +387,11 @@ export function generateIcsContent(enrolledCourses = [], options = {}) {
         lines.push(`LOCATION:${escapeIcsText(room)}`);
         lines.push(`DESCRIPTION:${escapeIcsText(desc)}`);
         if (safeClassMins > 0) {
+          const trigger =
+            safeClassMins % 60 === 0 ? `-PT${safeClassMins / 60}H` : `-PT${safeClassMins}M`;
           pushEventAlarm(
             lines,
-            `-PT${safeClassMins}M`,
+            trigger,
             formatClassAlarmText(safeClassMins, code, room)
           );
         }

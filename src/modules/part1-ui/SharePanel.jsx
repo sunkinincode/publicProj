@@ -1,9 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  downloadIcsFile,
-  generateIcsContent,
-} from '../part5-export-qa/icsGenerator';
-import { exportTimetablePng } from '../part5-export-qa/pngExporter';
+import { MobileExportCard } from '../part5-export-qa/ExportSlot';
 import { getCreditSummary } from '../part3-timetable/scheduleUtils';
 import { QrCodeSvg } from './qrCode';
 import { encodeScheduleShareHash } from './sampleCourses';
@@ -205,8 +201,6 @@ export function MobileShareView({
   enrolledCourses = [],
 }) {
   const [copied, setCopied] = useState(false);
-  const [exportStatus, setExportStatus] = useState(null);
-  const [isExportingPng, setIsExportingPng] = useState(false);
 
   const courses = Array.isArray(enrolledCourses) ? enrolledCourses : [];
   const shareUrl = useMemo(
@@ -233,53 +227,6 @@ export function MobileShareView({
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
-    }
-  }
-
-  function handleExportIcs() {
-    if (courses.length === 0) {
-      setExportStatus({ type: 'error', text: 'กรุณาเพิ่มรายวิชาในตารางก่อนส่งออก' });
-      return;
-    }
-    try {
-      const ics = generateIcsContent(courses, { includeClasses: true, includeExams: true });
-      downloadIcsFile(ics, `psu-schedule-plan-${activePlan.toLowerCase()}.ics`);
-      setExportStatus({
-        type: 'ok',
-        text: `บันทึกปฏิทินแผน ${activePlan} (.ics) เรียบร้อยแล้ว`,
-      });
-    } catch (err) {
-      setExportStatus({
-        type: 'error',
-        text: err?.message || 'ไม่สามารถสร้างไฟล์ .ics ได้',
-      });
-    }
-  }
-
-  async function handleExportPng() {
-    if (courses.length === 0) {
-      setExportStatus({ type: 'error', text: 'กรุณาเพิ่มรายวิชาในตารางก่อนเซฟรูป' });
-      return;
-    }
-    if (isExportingPng) return;
-    setIsExportingPng(true);
-    setExportStatus(null);
-    try {
-      const result = await exportTimetablePng(courses, {
-        preset: 'mobile',
-        title: `แผน ${activePlan} · ตารางเรียน ม.อ.`,
-      });
-      setExportStatus({
-        type: 'ok',
-        text: `บันทึกรูป ${result.filename} เรียบร้อยแล้ว`,
-      });
-    } catch (err) {
-      setExportStatus({
-        type: 'error',
-        text: err?.message || 'ไม่สามารถสร้างรูปภาพ PNG ได้',
-      });
-    } finally {
-      setIsExportingPng(false);
     }
   }
 
@@ -356,38 +303,8 @@ export function MobileShareView({
         </div>
       </div>
 
-      {/* การ์ด 3: ส่งออกตารางเรียน */}
-      <div className="m1-mobile-card m1-mobile-share-card">
-        <div className="m1-mobile-qr-label">ส่งออกตารางเรียน</div>
-        <div className="m1-mobile-export-row">
-          <button
-            type="button"
-            className="m1-btn-secondary m1-btn-grow"
-            onClick={handleExportIcs}
-          >
-            ปฏิทิน (.ics)
-          </button>
-          <button
-            type="button"
-            className="m1-btn-primary m1-btn-sm-flat m1-btn-grow"
-            onClick={handleExportPng}
-            disabled={isExportingPng}
-          >
-            {isExportingPng ? 'กำลังสร้าง...' : 'เซฟภาพ PNG'}
-          </button>
-        </div>
-
-        {exportStatus && (
-          <div
-            className={`m1-export-status${
-              exportStatus.type === 'error' ? ' is-error' : ' is-ok'
-            }`}
-            role="status"
-          >
-            {exportStatus.text}
-          </div>
-        )}
-      </div>
+      {/* การ์ด 3: ส่งออกตารางเรียน (จากโมดูลส่วนที่ 5) */}
+      <MobileExportCard enrolledCourses={courses} activePlan={activePlan} />
     </section>
   );
 }
