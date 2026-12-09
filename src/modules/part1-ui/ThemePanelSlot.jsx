@@ -112,6 +112,7 @@ export function MobileBottomNav() {
  * ตัวติดตั้ง Modal และ Overlay ทั้งหมดของโมดูลส่วนที่ 1
  */
 export function ThemePanelSlot({
+  subjects = [],
   enrolledCourses = [],
   activePlan = 'A',
   plans = { A: [], B: [], C: [] },
@@ -130,6 +131,7 @@ export function ThemePanelSlot({
         onToggleCourseSec={onToggleCourseSec}
       />
       <CourseColorPopover
+        subjects={subjects}
         enrolledCourses={enrolledCourses}
         onRemoveCourse={onRemoveCourse}
       />
