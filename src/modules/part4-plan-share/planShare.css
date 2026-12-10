@@ -1170,7 +1170,7 @@
 
 .part4-free-toolbar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 6px;
 }
@@ -1426,7 +1426,7 @@
   }
 
   .part4-free-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
   }
 
   .part4-free-plan-select {
@@ -1556,6 +1556,22 @@ html[data-theme='dark'] .part4-qr-frame {
 @media (min-width: 821px) {
   .part4-mobile-only-tab {
     display: none;
+  }
+}
+
+@media (max-width: 1120px) and (min-width: 821px) {
+  .part4-topbar-center {
+    gap: 5px;
+  }
+
+  .part4-manage-btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 0.72rem;
+  }
+
+  .part4-topbar-plan-label {
+    max-width: 78px;
   }
 }
 

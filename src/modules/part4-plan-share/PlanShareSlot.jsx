@@ -16,6 +16,7 @@ import {
   saveShareBaseUrl,
 } from './planShareUrl.js';
 import { generateQrPathData } from './qrCodeSvg.js';
+import { DEFAULT_PLAN_NAMES } from './planStore.js';
 import { useMultiPlan } from './useMultiPlan.js';
 import './planShare.css';
 
@@ -267,6 +268,41 @@ export function PlanShareSlot({
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
   const lastOpenNonceRef = useRef(0);
+  const slotRootRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+
+    function handleDocumentMouseDown(event) {
+      if (!slotRootRef.current || slotRootRef.current.contains(event.target)) {
+        return;
+      }
+      if (event.target?.closest?.('.m1-topbar-right .m1-btn-secondary')) {
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    function handleDocumentKeyDown(event) {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      if (editingPlanId) {
+        setEditingPlanId(null);
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    document.addEventListener('mousedown', handleDocumentMouseDown);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentMouseDown);
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [isOpen, editingPlanId]);
 
   useEffect(() => {
     const nonce = externalOpenRequest?.nonce;
@@ -533,10 +569,16 @@ export function PlanShareSlot({
 
   function handleSubmitRename(e, planId) {
     e.preventDefault();
-    if (!draftName.trim()) {
+    const trimmed = draftName.trim();
+    if (!trimmed) {
+      const defaultName = DEFAULT_PLAN_NAMES[planId];
+      renamePlan(planId, defaultName);
+      setEditingPlanId(null);
+      setActionError('');
+      setFeedback(`คืนชื่อเดิมแผน ${planId} เรียบร้อยแล้ว`);
       return;
     }
-    renamePlan(planId, draftName);
+    renamePlan(planId, trimmed);
     setEditingPlanId(null);
     setActionError('');
     setFeedback(`เปลี่ยนชื่อแผน ${planId} เรียบร้อยแล้ว`);
@@ -628,6 +670,21 @@ export function PlanShareSlot({
       );
     } catch {
       setActionError('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้');
+    }
+  }
+
+  async function handlePasteFriendLink() {
+    setFriendLoadError('');
+    try {
+      if (!navigator.clipboard?.readText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      const text = await navigator.clipboard.readText();
+      if (typeof text === 'string' && text.trim()) {
+        setFriendShareInput(text.trim());
+      }
+    } catch {
+      setFriendLoadError('เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ด กรุณากดวาง (Ctrl+V) ในช่องข้อความแทน');
     }
   }
 
@@ -841,7 +898,7 @@ export function PlanShareSlot({
     sourceCourses.length === 0 || (copyScope === 'selected' && selectedSubjectIds.length === 0);
 
   return (
-    <div className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
+    <div ref={slotRootRef} className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
       {showQuickTabs && (
         <div className="part4-plan-tabs" role="tablist" aria-label="เลือกแผนตารางเรียน">
           {planList.map((plan) => (
@@ -978,11 +1035,35 @@ export function PlanShareSlot({
                           className="part4-input"
                           value={draftName}
                           maxLength={40}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingPlanId(null);
+                            }
+                          }}
                           onChange={(e) => setDraftName(e.target.value)}
                           aria-label={`ชื่อใหม่สำหรับแผน ${plan.id}`}
                         />
                         <button type="submit" className="part4-btn-xs is-primary">
                           บันทึก
+                        </button>
+                        <button
+                          type="button"
+                          className="part4-btn-xs"
+                          disabled={
+                            plan.name === DEFAULT_PLAN_NAMES[plan.id] &&
+                            draftName.trim() === DEFAULT_PLAN_NAMES[plan.id]
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            renamePlan(plan.id, DEFAULT_PLAN_NAMES[plan.id]);
+                            setEditingPlanId(null);
+                            setActionError('');
+                            setFeedback(`คืนชื่อเดิมแผน ${plan.id} เรียบร้อยแล้ว`);
+                          }}
+                        >
+                          คืนชื่อเดิม
                         </button>
                         <button
                           type="button"
@@ -1400,6 +1481,14 @@ export function PlanShareSlot({
                       placeholder="วางลิงก์ ?sharePlan=... ของเพื่อน"
                       aria-label="วางลิงก์แชร์ของเพื่อนเพื่อเทียบคาบว่าง"
                     />
+                    <button
+                      type="button"
+                      className="part4-btn-sm"
+                      onClick={handlePasteFriendLink}
+                      title="วางลิงก์จากคลิปบอร์ด"
+                    >
+                      วาง
+                    </button>
                     <button
                       type="submit"
                       className="part4-btn-sm is-primary"
