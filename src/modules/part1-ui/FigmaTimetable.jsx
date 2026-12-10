@@ -496,12 +496,9 @@ export function FigmaTimetable({
                             wasDraggingRef.current = false;
                             return;
                           }
-                          openColorPopover(
-                            course.code,
-                            e.currentTarget.getBoundingClientRect()
-                          );
+                          openColorPopover(course.code);
                         }}
-                        title={`${course.code} ${course.nameTh} · Sec ${course.sec} · ${slot.timeText || ''} (คลิกเพื่อเปลี่ยนสี · ลากเพื่อสลับ Sec)`}
+                        title={`${course.code} ${course.nameTh} · Sec ${course.sec} · ${slot.timeText || ''} (คลิกเพื่อดูรายละเอียดและเปลี่ยนสี · ลากเพื่อสลับ Sec)`}
                       >
                         <span className="m1-card-accent-bar" aria-hidden="true" />
                         <div className="m1-card-body">
@@ -919,108 +916,112 @@ export function MobileTimetableView({
             </button>
           </div>
 
-          <div className="m1-weekly-col-headers">
-            <span className="m1-weekly-corner">เวลา</span>
-            <div className="m1-weekly-day-pills">
-              {WEEKDAYS.map((d) => (
-                <div key={d.day} className="m1-weekly-day-pill">
-                  <span
-                    className="m1-weekly-day-top"
-                    style={{ backgroundColor: isDark ? d.darkStripe : d.lightStripe }}
-                    aria-hidden="true"
-                  />
-                  <span className="m1-weekly-day-label">{d.short}</span>
+          <div className="m1-weekly-scroll-viewport">
+            <div className="m1-weekly-scroll-inner">
+              <div className="m1-weekly-col-headers">
+                <span className="m1-weekly-corner">เวลา</span>
+                <div className="m1-weekly-day-pills">
+                  {WEEKDAYS.map((d) => (
+                    <div key={d.day} className="m1-weekly-day-pill">
+                      <span
+                        className="m1-weekly-day-top"
+                        style={{ backgroundColor: isDark ? d.darkStripe : d.lightStripe }}
+                        aria-hidden="true"
+                      />
+                      <span className="m1-weekly-day-label">{d.short}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div
-            className="m1-weekly-grid-body"
-            style={{ height: `${weeklyHours.length * MOBILE_HOUR_PX}px` }}
-          >
-            {/* เส้นชั่วโมงแนวนอน + ตัวเลขเวลาด้านซ้าย */}
-            {weeklyHours.map((hour, idx) => (
-              <div
-                key={hour}
-                className="m1-weekly-hour-row"
-                style={{ top: `${idx * MOBILE_HOUR_PX}px` }}
-              >
-                <span className="m1-weekly-hour-label">{formatHourLabel(hour)}</span>
-                {idx > 0 && <span className="m1-weekly-hour-line" aria-hidden="true" />}
               </div>
-            ))}
 
-            {/* 5 คอลัมน์ จ.–ศ. */}
-            <div className="m1-weekly-columns">
-              {WEEKDAYS.map((d) => {
-                const dayBlocks = [];
-                courses.forEach((course) => {
-                  (course.section?.slots || []).forEach((slot, slotIdx) => {
-                    if (slot.day !== d.day) return;
-                    dayBlocks.push({
-                      key: `${course.subjectId}-${slotIdx}`,
-                      course,
-                      slot,
-                      isClash: clashingSlotKeys.has(`${course.subjectId}-${slotIdx}`),
-                    });
-                  });
-                });
-
-                const { laidOutBlocks } = assignDayLanes(dayBlocks);
-
-                return (
-                  <div key={d.day} className="m1-weekly-lane">
-                    {laidOutBlocks.map(({ key, course, slot, isClash, laneIndex, laneCount }) => {
-                      const topPx = ((slot.start - MOBILE_START_HOUR * 60) / 60) * MOBILE_HOUR_PX + 2;
-                      const heightPx = Math.max(
-                        34,
-                        ((slot.end - slot.start) / 60) * MOBILE_HOUR_PX - 4
-                      );
-                      const hex =
-                        courseColors[course.code] || getDefaultCourseColor(course.code, theme);
-                      const palette = deriveCourseCardPalette(hex, theme);
-
-                      const widthPct = laneCount > 1 ? 100 / laneCount : 100;
-                      const leftPct = laneCount > 1 ? laneIndex * widthPct : 0;
-
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`m1-weekly-card${isClash ? ' is-clash' : ''}`}
-                          style={{
-                            top: `${topPx}px`,
-                            height: `${heightPx}px`,
-                            left: `calc(${leftPct}% + 2px)`,
-                            width: `calc(${widthPct}% - 4px)`,
-                            ...(!isClash
-                              ? {
-                                  backgroundColor: palette.bg,
-                                  borderColor: palette.border,
-                                  '--m1-card-accent': palette.accent,
-                                  '--m1-card-code': palette.code,
-                                }
-                              : {}),
-                          }}
-                          onClick={() => openColorPopover(course.code)}
-                        >
-                          <span className="m1-weekly-card-bar" aria-hidden="true" />
-                          <span className="m1-weekly-card-body">
-                            <span className="m1-weekly-card-top">
-                              <span className="m1-weekly-card-code">{course.code}</span>
-                              <span className="m1-weekly-card-name">{course.nameTh}</span>
-                            </span>
-                            <span className="m1-weekly-card-room">
-                              {course.section?.room || '-'}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+              <div
+                className="m1-weekly-grid-body"
+                style={{ height: `${weeklyHours.length * MOBILE_HOUR_PX}px` }}
+              >
+                {/* เส้นชั่วโมงแนวนอน + ตัวเลขเวลาด้านซ้าย */}
+                {weeklyHours.map((hour, idx) => (
+                  <div
+                    key={hour}
+                    className="m1-weekly-hour-row"
+                    style={{ top: `${idx * MOBILE_HOUR_PX}px` }}
+                  >
+                    <span className="m1-weekly-hour-label">{formatHourLabel(hour)}</span>
+                    {idx > 0 && <span className="m1-weekly-hour-line" aria-hidden="true" />}
                   </div>
-                );
-              })}
+                ))}
+
+                {/* 5 คอลัมน์ จ.–ศ. */}
+                <div className="m1-weekly-columns">
+                  {WEEKDAYS.map((d) => {
+                    const dayBlocks = [];
+                    courses.forEach((course) => {
+                      (course.section?.slots || []).forEach((slot, slotIdx) => {
+                        if (slot.day !== d.day) return;
+                        dayBlocks.push({
+                          key: `${course.subjectId}-${slotIdx}`,
+                          course,
+                          slot,
+                          isClash: clashingSlotKeys.has(`${course.subjectId}-${slotIdx}`),
+                        });
+                      });
+                    });
+
+                    const { laidOutBlocks } = assignDayLanes(dayBlocks);
+
+                    return (
+                      <div key={d.day} className="m1-weekly-lane">
+                        {laidOutBlocks.map(({ key, course, slot, isClash, laneIndex, laneCount }) => {
+                          const topPx = ((slot.start - MOBILE_START_HOUR * 60) / 60) * MOBILE_HOUR_PX + 2;
+                          const heightPx = Math.max(
+                            34,
+                            ((slot.end - slot.start) / 60) * MOBILE_HOUR_PX - 4
+                          );
+                          const hex =
+                            courseColors[course.code] || getDefaultCourseColor(course.code, theme);
+                          const palette = deriveCourseCardPalette(hex, theme);
+
+                          const widthPct = laneCount > 1 ? 100 / laneCount : 100;
+                          const leftPct = laneCount > 1 ? laneIndex * widthPct : 0;
+
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              className={`m1-weekly-card${isClash ? ' is-clash' : ''}`}
+                              style={{
+                                top: `${topPx}px`,
+                                height: `${heightPx}px`,
+                                left: `calc(${leftPct}% + 2px)`,
+                                width: `calc(${widthPct}% - 4px)`,
+                                ...(!isClash
+                                  ? {
+                                      backgroundColor: palette.bg,
+                                      borderColor: palette.border,
+                                      '--m1-card-accent': palette.accent,
+                                      '--m1-card-code': palette.code,
+                                    }
+                                  : {}),
+                              }}
+                              onClick={() => openColorPopover(course.code)}
+                            >
+                              <span className="m1-weekly-card-bar" aria-hidden="true" />
+                              <span className="m1-weekly-card-body">
+                                <span className="m1-weekly-card-top">
+                                  <span className="m1-weekly-card-code">{course.code}</span>
+                                  <span className="m1-weekly-card-name">{course.nameTh}</span>
+                                </span>
+                                <span className="m1-weekly-card-room">
+                                  {course.section?.room || '-'}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 

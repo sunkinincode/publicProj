@@ -343,6 +343,7 @@ export default function App() {
       <MobileBottomNav />
 
       <ThemePanelSlot
+        subjects={timetableSubjects}
         enrolledCourses={enrolledCourses}
         activePlan={activePlan}
         plans={planState.plans}

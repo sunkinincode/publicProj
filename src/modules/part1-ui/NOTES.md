@@ -34,7 +34,7 @@
 - `ManualCourseModal.jsx`: หน้าต่าง `+ เพิ่มวิชาด้วยตัวเอง`
 - `BackgroundModal.jsx`: หน้าต่างตั้งค่าสีพื้นหลัง อัปโหลดรูปลง IndexedDB และปรับความจาง (`03 Desktop`, `04 Mobile`)
 - `GuideModal.jsx`: คู่มือใช้งาน 4 ขั้นตอน (`04 Desktop`, `05 Mobile`)
-- `CourseColorPopover.jsx`: Floating Popover เปลี่ยนสีการ์ดวิชา
+- `CourseColorPopover.jsx`: หน้าต่างรายละเอียดรายวิชาในตารางเรียน (`05/05b Desktop` Centered Modal และ `06/06b Mobile` Bottom Sheet) พร้อมปุ่มขยายแผงเปลี่ยนสีการ์ดวิชาในตัวและปุ่มลบออกจากตาราง
 - `ThemePanelSlot.jsx`: ตัวติดตั้ง Modal, `MobileSettingsView` และ `MobileBottomNav`
 - `part1Theme.css`: สไตล์ทั้งหมดตาม Design Tokens จาก Figma
 - `assets/`: ไอคอน SVG ที่ดึงจากไฟล์ Figma ของส่วนที่ 1

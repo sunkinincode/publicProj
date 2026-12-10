@@ -1,3 +1,5 @@
+import { parseExamWindow } from '../part3-timetable/scheduleUtils';
+
 /**
  * ชุดรายวิชาตัวอย่างตามดราฟต์ Figma (5 วิชา · 13 หน่วยกิต · ไม่ชนกัน)
  * และตัวช่วยเข้ารหัส/ถอดรหัสลิงก์แชร์แผนตารางเรียน
@@ -354,4 +356,54 @@ export function formatThaiShortDate(isoDate) {
     month: 'short',
     year: 'numeric',
   });
+}
+
+export function getSectionClashPreview(section, otherCourses = []) {
+  const classClashRefs = [];
+  const examClashRefs = [];
+  const seenClass = new Set();
+  const seenExam = new Set();
+
+  const slotsA = section?.slots || [];
+  const midA = parseExamWindow(section?.midterm);
+  const finA = parseExamWindow(section?.final);
+
+  for (const other of otherCourses) {
+    const slotsB = other?.section?.slots || [];
+    for (const sA of slotsA) {
+      for (const sB of slotsB) {
+        if (sA.day === sB.day && sA.start < sB.end && sB.start < sA.end) {
+          const ref = `${other.code} (Sec ${other.sec})`;
+          if (!seenClass.has(ref)) {
+            seenClass.add(ref);
+            classClashRefs.push(ref);
+          }
+        }
+      }
+    }
+
+    if (midA) {
+      const midB = parseExamWindow(other?.section?.midterm);
+      if (midB && midA.dateKey === midB.dateKey && midA.start < midB.end && midB.start < midA.end) {
+        const ref = `กลางภาคชน ${other.code}`;
+        if (!seenExam.has(ref)) {
+          seenExam.add(ref);
+          examClashRefs.push(ref);
+        }
+      }
+    }
+
+    if (finA) {
+      const finB = parseExamWindow(other?.section?.final);
+      if (finB && finA.dateKey === finB.dateKey && finA.start < finB.end && finB.start < finA.end) {
+        const ref = `ปลายภาคชน ${other.code}`;
+        if (!seenExam.has(ref)) {
+          seenExam.add(ref);
+          examClashRefs.push(ref);
+        }
+      }
+    }
+  }
+
+  return { classClashRefs, examClashRefs };
 }
