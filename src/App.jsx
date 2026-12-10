@@ -19,6 +19,7 @@ import {
   decodeScheduleShareHash,
 } from './modules/part1-ui/sampleCourses';
 import { PlanShareSlot } from './modules/part4-plan-share/PlanShareSlot';
+import { getCoursesSignature } from './modules/part4-plan-share/planStore';
 
 const PLANS_STORAGE_KEY = 'psu-schedule-part1-plans-v1';
 
@@ -261,6 +262,31 @@ export default function App() {
     }));
   }, []);
 
+  const handleSyncPlansState = useCallback((nextSynced) => {
+    if (!nextSynced || !['A', 'B', 'C'].includes(nextSynced.activePlan)) return;
+    setPlanState((prev) => {
+      const nextA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
+      const nextB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
+      const nextC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
+      const unchanged =
+        prev.activePlan === nextSynced.activePlan &&
+        getCoursesSignature(prev.plans.A) === getCoursesSignature(nextA) &&
+        getCoursesSignature(prev.plans.B) === getCoursesSignature(nextB) &&
+        getCoursesSignature(prev.plans.C) === getCoursesSignature(nextC);
+      if (unchanged) {
+        return prev;
+      }
+      return {
+        activePlan: nextSynced.activePlan,
+        plans: {
+          A: nextA,
+          B: nextB,
+          C: nextC,
+        },
+      };
+    });
+  }, []);
+
   const timetableSubjects = useMemo(() => {
     const merged = new Map(subjects.map((s) => [s.id, s]));
     for (const demoSubj of FIGMA_DEMO_SUBJECTS) {
@@ -389,22 +415,25 @@ export default function App() {
         plans={planState.plans}
         onSelectPlan={handleSelectPlan}
         enrolledCourses={enrolledCourses}
+        planActionsSlot={
+          <PlanShareSlot
+            enrolledCourses={enrolledCourses}
+            onReplaceSchedule={setEnrolledCourses}
+            activePlanId={activePlan}
+            onSyncPlansState={handleSyncPlansState}
+            showQuickTabs={false}
+            triggerLabel="จัดการแผน"
+            subjects={timetableSubjects}
+            manifest={manifest}
+            semesterId={semesterId}
+            campusCode={campusCode}
+            loadingCampus={loadingCampus}
+            catalogLoadError={loadError}
+            onRetryCatalog={handleRetryCatalog}
+            onRegisterKnownSubjects={handleRegisterKnownSubjects}
+          />
+        }
       />
-
-      <div className="part4-figma-dock">
-        <PlanShareSlot
-          enrolledCourses={enrolledCourses}
-          onReplaceSchedule={setEnrolledCourses}
-          subjects={timetableSubjects}
-          manifest={manifest}
-          semesterId={semesterId}
-          campusCode={campusCode}
-          loadingCampus={loadingCampus}
-          catalogLoadError={loadError}
-          onRetryCatalog={handleRetryCatalog}
-          onRegisterKnownSubjects={handleRegisterKnownSubjects}
-        />
-      </div>
 
       {/* หน้าจอ Desktop (1440px): Search Bar แนวนอน + Hero Timetable Card แบบแยก Swimlane รายวัน */}
       <main className="m1-desktop-main">

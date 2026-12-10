@@ -174,6 +174,10 @@ function buildWeeklyComparisonGrid(
 export function PlanShareSlot({
   enrolledCourses = [],
   onReplaceSchedule,
+  activePlanId: externalActivePlanId = null,
+  onSyncPlansState = null,
+  showQuickTabs = true,
+  triggerLabel = 'จัดการแผน A/B/C',
   subjects = [],
   manifest = null,
   semesterId = '2569-2',
@@ -196,7 +200,12 @@ export function PlanShareSlot({
     copyCoursesToPlan,
     exportPlanJson,
     importPlanJson,
-  } = useMultiPlan({ enrolledCourses, onReplaceSchedule });
+  } = useMultiPlan({
+    enrolledCourses,
+    onReplaceSchedule,
+    externalActivePlanId,
+    onSyncPlansState,
+  });
 
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('manage'); // 'manage' | 'diff' | 'json'
@@ -777,22 +786,24 @@ export function PlanShareSlot({
 
   return (
     <div className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
-      <div className="part4-plan-tabs" role="tablist" aria-label="เลือกแผนตารางเรียน">
-        {planList.map((plan) => (
-          <button
-            key={plan.id}
-            type="button"
-            role="tab"
-            aria-selected={plan.isActive}
-            className={`part4-plan-tab${plan.isActive ? ' is-active' : ''}`}
-            title={`${plan.name} · ${plan.stats.courseCount} วิชา (${plan.stats.totalCredits} นก.)`}
-            onClick={() => switchPlan(plan.id)}
-          >
-            <span>แผน {plan.id}</span>
-            <span className="part4-plan-count">{plan.stats.courseCount}</span>
-          </button>
-        ))}
-      </div>
+      {showQuickTabs && (
+        <div className="part4-plan-tabs" role="tablist" aria-label="เลือกแผนตารางเรียน">
+          {planList.map((plan) => (
+            <button
+              key={plan.id}
+              type="button"
+              role="tab"
+              aria-selected={plan.isActive}
+              className={`part4-plan-tab${plan.isActive ? ' is-active' : ''}`}
+              title={`${plan.name} · ${plan.stats.courseCount} วิชา (${plan.stats.totalCredits} นก.)`}
+              onClick={() => switchPlan(plan.id)}
+            >
+              <span>แผน {plan.id}</span>
+              <span className="part4-plan-count">{plan.stats.courseCount}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <button
         type="button"
@@ -803,7 +814,7 @@ export function PlanShareSlot({
           clearMessages();
         }}
       >
-        จัดการแผน A/B/C
+        {triggerLabel}
       </button>
 
       {isOpen && (

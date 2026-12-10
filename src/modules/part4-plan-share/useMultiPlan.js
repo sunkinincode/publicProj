@@ -35,6 +35,8 @@ import {
 export function useMultiPlan({
   enrolledCourses = [],
   onReplaceSchedule,
+  externalActivePlanId = null,
+  onSyncPlansState = null,
   storageKey = PLAN_STORAGE_KEY,
 } = {}) {
   const [state, setState] = useState(() => loadPlansState(storageKey));
@@ -58,6 +60,22 @@ export function useMultiPlan({
     [onReplaceSchedule]
   );
 
+  // Sync external active plan tab selection (e.g. FigmaTopbar) into useMultiPlan
+  useEffect(() => {
+    if (!isValidPlanId(externalActivePlanId)) {
+      return;
+    }
+    const current = stateRef.current;
+    if (externalActivePlanId === current.activePlanId) {
+      return;
+    }
+    const nextState = switchActivePlan(current, externalActivePlanId);
+    if (nextState !== current) {
+      stateRef.current = nextState;
+      setState(nextState);
+    }
+  }, [externalActivePlanId]);
+
   // Two-way sync between App's enrolledCourses and the currently active plan
   useEffect(() => {
     const current = stateRef.current;
@@ -67,8 +85,14 @@ export function useMultiPlan({
 
     if (!didHydrateRef.current) {
       didHydrateRef.current = true;
-      // On initial mount, hydrate App from localStorage if App starts empty
-      // while the saved active plan already contains courses.
+      // On initial mount, preserve incoming courses if App already loaded some (e.g. #p= hash);
+      // otherwise hydrate App from localStorage if the saved active plan has courses.
+      if (isValidPlanId(externalActivePlanId) && enrolledCourses.length > 0) {
+        if (incomingSig !== activeSig) {
+          setState((prev) => setPlanCourses(prev, prev.activePlanId, enrolledCourses));
+        }
+        return;
+      }
       if (
         enrolledCourses.length === 0 &&
         activePlan?.courses?.length > 0 &&
@@ -89,13 +113,28 @@ export function useMultiPlan({
     if (incomingSig !== activeSig) {
       setState((prev) => setPlanCourses(prev, prev.activePlanId, enrolledCourses));
     }
-  }, [enrolledCourses, onReplaceSchedule, pushScheduleToApp]);
+  }, [enrolledCourses, externalActivePlanId, onReplaceSchedule, pushScheduleToApp]);
 
   // Persist plans state to localStorage whenever state changes
   useEffect(() => {
     const result = savePlansState(state, storageKey);
     setStorageError(result.ok ? null : result.error);
   }, [state, storageKey]);
+
+  // Mirror unified activePlan + A/B/C courses back to App.jsx
+  useEffect(() => {
+    if (typeof onSyncPlansState !== 'function') {
+      return;
+    }
+    onSyncPlansState({
+      activePlan: state.activePlanId,
+      plans: {
+        A: cloneCourses(state.plans.A?.courses || []),
+        B: cloneCourses(state.plans.B?.courses || []),
+        C: cloneCourses(state.plans.C?.courses || []),
+      },
+    });
+  }, [state, onSyncPlansState]);
 
   const switchPlan = useCallback(
     (targetPlanId) => {
@@ -106,9 +145,13 @@ export function useMultiPlan({
       }
       stateRef.current = nextState;
       setState(nextState);
-      pushScheduleToApp(nextState.plans[targetPlanId].courses);
+      if (typeof onSyncPlansState === 'function') {
+        pendingPushSigRef.current = getCoursesSignature(nextState.plans[targetPlanId].courses);
+      } else {
+        pushScheduleToApp(nextState.plans[targetPlanId].courses);
+      }
     },
-    [pushScheduleToApp]
+    [onSyncPlansState, pushScheduleToApp]
   );
 
   const renamePlan = useCallback((planId, nextName) => {
