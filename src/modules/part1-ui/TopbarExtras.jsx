@@ -10,6 +10,11 @@ import iconMoonDark from './assets/icon-moon-dark.svg';
 import './part1Theme.css';
 
 const PLAN_IDS = ['A', 'B', 'C'];
+const DEFAULT_PLAN_LABELS = {
+  A: 'แผน A (แผนหลัก)',
+  B: 'แผน B (สำรอง 1)',
+  C: 'แผน C (สำรอง 2)',
+};
 
 /**
  * ปุ่มสลับโหมดสีสว่าง / สีมืดแบบ Segmented Pill (ใช้ร่วมกันทั้ง Header และตั้งค่าบนมือถือ)
@@ -138,6 +143,7 @@ export function TopbarExtras() {
 export function FigmaTopbar({
   activePlan = 'A',
   plans = { A: [], B: [], C: [] },
+  planNames = null,
   onSelectPlan,
   enrolledCourses = [],
   planActionsSlot = null,
@@ -186,6 +192,10 @@ export function FigmaTopbar({
           {PLAN_IDS.map((planId) => {
             const isActive = activePlan === planId;
             const count = Array.isArray(plans?.[planId]) ? plans[planId].length : 0;
+            const rawName = typeof planNames?.[planId] === 'string' ? planNames[planId].trim() : '';
+            const isCustomName = Boolean(rawName && rawName !== DEFAULT_PLAN_LABELS[planId]);
+            const displayLabel = isCustomName ? rawName : `แผน ${planId}`;
+            const tooltipBase = rawName || `แผน ${planId}`;
             return (
               <button
                 key={planId}
@@ -193,9 +203,9 @@ export function FigmaTopbar({
                 className={`m1-plan-tab${isActive ? ' is-active' : ''}`}
                 aria-pressed={isActive}
                 onClick={() => onSelectPlan?.(planId)}
-                title={`สลับไปแผน ${planId}${count > 0 ? ` (${count} วิชา)` : ''}`}
+                title={`${tooltipBase}${count > 0 ? ` (${count} วิชา)` : ''}`}
               >
-                แผน {planId}
+                <span className="part4-topbar-plan-label">{displayLabel}</span>
               </button>
             );
           })}

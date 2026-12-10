@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_PLAN_NAMES,
   PLAN_IDS,
   PLAN_STORAGE_KEY,
   cloneCourses,
@@ -132,6 +133,11 @@ export function useMultiPlan({
         A: cloneCourses(state.plans.A?.courses || []),
         B: cloneCourses(state.plans.B?.courses || []),
         C: cloneCourses(state.plans.C?.courses || []),
+      },
+      planNames: {
+        A: state.plans.A?.name || DEFAULT_PLAN_NAMES.A,
+        B: state.plans.B?.name || DEFAULT_PLAN_NAMES.B,
+        C: state.plans.C?.name || DEFAULT_PLAN_NAMES.C,
       },
     });
   }, [state, onSyncPlansState]);
