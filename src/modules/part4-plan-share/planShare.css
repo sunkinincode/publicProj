@@ -1386,3 +1386,20 @@
     font-size: 0.6rem;
   }
 }
+
+.part4-figma-dock {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 24px;
+  background: var(--color-bg-surface, #ffffff);
+  border-bottom: 1px solid var(--color-border-subtle, #e2e8f0);
+}
+
+@media (max-width: 820px) {
+  .part4-figma-dock {
+    justify-content: space-between;
+    padding: 6px 14px;
+  }
+}

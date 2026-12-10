@@ -5,13 +5,24 @@
  * - ipad-landscape (4:3 · 3200×2400px)
  * - ipad-portrait (3:4 · 2400×3200px)
  * - mobile (9:16 · 2160×3840px)
- * รองรับคาบเรียนวันเสาร์–อาทิตย์ และช่วงเวลานอก 08:00–21:00 อัตโนมัติ
+ * รองรับ Light/Dark Mode, สีการ์ดวิชาเฉพาะรายวิชา, สี/รูปพื้นหลังเว็บ (IndexedDB)
+ * รวมถึงคาบเรียนวันเสาร์–อาทิตย์ และช่วงเวลานอก 08:00–21:00 อัตโนมัติ
  * โมดูลส่วนที่ 5 (คนที่ 5: Export & QA Lead)
  */
 
-import { sanitizeFilename } from './icsGenerator';
+import {
+  deriveCourseCardPalette,
+  getDefaultCourseColor,
+  getWebBgPreset,
+} from '../part1-ui/colorUtils.js';
+import { sanitizeFilename } from './icsGenerator.js';
 
 const DAYS_TH = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์', 'อาทิตย์'];
+
+const DAY_STRIPE_COLORS = {
+  light: ['#c99318', '#c75882', '#2f8f60', '#ce6a32', '#2d74b8', '#7b5ea7', '#c53030'],
+  dark: ['#c79c3e', '#c2708f', '#529b74', '#c87e52', '#5b92c4', '#9a7ec4', '#d47a7a'],
+};
 
 export const PNG_PRESETS = {
   desktop: {
@@ -54,17 +65,98 @@ export const PNG_PRESETS = {
   },
 };
 
-const COURSE_PALETTE = [
-  { bg: '#ccfbf1', border: '#0f766e', text: '#134e4a', sub: '#0f766e' },
-  { bg: '#e0f2fe', border: '#0369a1', text: '#0c4a6e', sub: '#0369a1' },
-  { bg: '#e0e7ff', border: '#4338ca', text: '#312e81', sub: '#4338ca' },
-  { bg: '#fef3c7', border: '#b45309', text: '#78350f', sub: '#b45309' },
-  { bg: '#ffe4e6', border: '#be123c', text: '#881337', sub: '#be123c' },
-  { bg: '#ede9fe', border: '#6d28d9', text: '#4c1d95', sub: '#6d28d9' },
-];
+const FONT_SANS =
+  '"IBM Plex Sans Thai", "Sarabun", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif';
+const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, monospace';
 
-const FONT_SANS = '"IBM Plex Sans Thai", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif';
-const FONT_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+/**
+ * สร้างชุด Token สีสำหรับวาด Canvas ให้สอดคล้องกับ Figma Light / Matte Dark Mode
+ */
+export function getCanvasTheme(theme = 'light', bgPreset = 'default', hasBgImage = false) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  const preset = getWebBgPreset(bgPreset);
+  const presetPalette = mode === 'dark' ? preset.dark : preset.light;
+  const dayStripes = DAY_STRIPE_COLORS[mode];
+
+  if (mode === 'dark') {
+    return {
+      mode,
+      dayStripes,
+      canvasBg: presetPalette.track,
+      cardBg: presetPalette.sheet,
+      cardBorder: '#363636',
+      gridBg: hasBgImage ? 'rgba(35, 35, 35, 0.82)' : presetPalette.sheet,
+      headerBg: hasBgImage ? 'rgba(25, 25, 25, 0.86)' : '#1f1f1f',
+      rowBg: hasBgImage ? 'rgba(25, 25, 25, 0.82)' : '#1e1e1e',
+      dayPillBg: hasBgImage ? 'rgba(35, 35, 35, 0.88)' : '#232323',
+      dayPillBorder: '#363636',
+      gridLine: '#363636',
+      gridLineSoft: '#2e2e2e',
+      brandBg: '#4f75a0',
+      brandText: '#ffffff',
+      badgeBg: '#232d38',
+      badgeText: '#8aafd6',
+      textPrimary: '#ececec',
+      textSecondary: '#a8a8a8',
+      textMuted: '#7d7d7d',
+      unscheduledCardBg: hasBgImage ? 'rgba(35, 35, 35, 0.9)' : '#232323',
+      unscheduledOverflowBg: '#232d38',
+      unscheduledOverflowBorder: '#5e83ac',
+      unscheduledOverflowText: '#8aafd6',
+      portraitBgStops: hasBgImage
+        ? [presetPalette.track, presetPalette.sheet, presetPalette.track]
+        : [presetPalette.track, '#1c2026', presetPalette.track],
+    };
+  }
+
+  return {
+    mode,
+    dayStripes,
+    canvasBg: presetPalette.track,
+    cardBg: presetPalette.sheet,
+    cardBorder: '#e2e4e8',
+    gridBg: hasBgImage ? 'rgba(255, 255, 255, 0.82)' : presetPalette.sheet,
+    headerBg: hasBgImage ? 'rgba(247, 247, 248, 0.86)' : '#f7f7f8',
+    rowBg: hasBgImage ? 'rgba(247, 247, 248, 0.86)' : '#f7f7f8',
+    dayPillBg: hasBgImage ? 'rgba(255, 255, 255, 0.88)' : '#ffffff',
+    dayPillBorder: '#e2e4e8',
+    gridLine: '#cbd0d8',
+    gridLineSoft: '#e2e4e8',
+    brandBg: '#1b4d7e',
+    brandText: '#ffffff',
+    badgeBg: '#ebf2f9',
+    badgeText: '#1b4d7e',
+    textPrimary: '#1a1d21',
+    textSecondary: '#525866',
+    textMuted: '#7b8291',
+    unscheduledCardBg: hasBgImage ? 'rgba(255, 255, 255, 0.9)' : '#ffffff',
+    unscheduledOverflowBg: '#ebf2f9',
+    unscheduledOverflowBorder: '#1b4d7e',
+    unscheduledOverflowText: '#1b4d7e',
+    portraitBgStops: hasBgImage
+      ? [presetPalette.track, presetPalette.sheet, presetPalette.track]
+      : [presetPalette.track, '#f1f5fa', presetPalette.track],
+  };
+}
+
+export function resolvePreset(options = {}) {
+  if (options.preset && PNG_PRESETS[options.preset]) {
+    return PNG_PRESETS[options.preset];
+  }
+  if (options.orientation === 'portrait') {
+    return PNG_PRESETS.mobile;
+  }
+  return PNG_PRESETS.desktop;
+}
+
+export function resolveExportFilename(presetConfig, activePlan = '') {
+  const planToken = String(activePlan ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const baseName = presetConfig?.filename || 'psu-schedule-desktop-16x9.png';
+  const withPlan = planToken
+    ? baseName.replace(/^psu-schedule-/, `psu-schedule-plan-${planToken}-`)
+    : baseName;
+  return sanitizeFilename(withPlan, '.png');
+}
 
 function drawRoundedRect(ctx, x, y, width, height, radius) {
   const r = Math.min(radius, width / 2, height / 2);
@@ -97,6 +189,73 @@ function formatMinuteLabel(min) {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function loadImageSafely(url) {
+  if (!url || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 3000);
+
+    const img = new Image();
+    img.onload = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(img);
+      }
+    };
+    img.onerror = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      }
+    };
+    img.src = url;
+  });
+}
+
+function drawImageCover(ctx, img, x, y, w, h, alpha = 0.18, radius = 0) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  const clampedAlpha = Math.min(1, Math.max(0, Number(alpha) || 0));
+  if (clampedAlpha <= 0) return;
+
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const boxRatio = w / h;
+  let sx = 0;
+  let sy = 0;
+  let sw = img.naturalWidth;
+  let sh = img.naturalHeight;
+
+  if (imgRatio > boxRatio) {
+    sw = img.naturalHeight * boxRatio;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = img.naturalWidth / boxRatio;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+
+  ctx.save();
+  if (radius > 0) {
+    drawRoundedRect(ctx, x, y, w, h, radius);
+    ctx.clip();
+  } else {
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+  }
+  ctx.globalAlpha = clampedAlpha;
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  ctx.restore();
 }
 
 /**
@@ -187,19 +346,48 @@ function layoutDayLanes(daySlots) {
   return sorted;
 }
 
-function getCoursePaletteMap(enrolledCourses) {
+function getCoursePaletteMap(enrolledCourses, courseColors = {}, theme = 'light') {
   const map = new Map();
   enrolledCourses.forEach((course, idx) => {
     const key = course.subjectId || course.code || String(idx);
     if (!map.has(key)) {
-      map.set(key, COURSE_PALETTE[map.size % COURSE_PALETTE.length]);
+      const storedHex = courseColors?.[course.code] || getDefaultCourseColor(course.code, theme);
+      map.set(key, deriveCourseCardPalette(storedHex, theme));
     }
   });
   return map;
 }
 
-function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, presetConfig) {
-  const paletteMap = getCoursePaletteMap(enrolledCourses);
+function drawCourseBlock(ctx, x, y, w, h, radius, palette) {
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.fillStyle = palette.bg;
+  ctx.fill();
+
+  // แถบสีด้านซ้าย 4px ตาม Figma Part 1
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+  ctx.fillStyle = palette.accent;
+  ctx.fillRect(x, y, 4, h);
+  ctx.restore();
+
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = palette.border;
+  ctx.stroke();
+}
+
+function renderLandscapeCanvas(
+  ctx,
+  width,
+  height,
+  enrolledCourses,
+  title,
+  presetConfig,
+  renderOpts
+) {
+  const { canvasTheme, courseColors, bgImg, bgOpacityRatio } = renderOpts;
+  const paletteMap = getCoursePaletteMap(enrolledCourses, courseColors, canvasTheme.mode);
   const activeDays = getActiveDays(enrolledCourses);
   const timeBounds = getTimeBounds(enrolledCourses);
   const unscheduled = enrolledCourses.filter(
@@ -208,7 +396,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   const totalCredits = enrolledCourses.reduce((sum, c) => sum + (Number(c.creditNum) || 0), 0);
 
   // พื้นหลังหลัก
-  ctx.fillStyle = '#f1f5f9';
+  ctx.fillStyle = canvasTheme.canvasBg;
   ctx.fillRect(0, 0, width, height);
 
   const pad = 36;
@@ -218,25 +406,31 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   const cardH = height - pad * 2;
 
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 22);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = canvasTheme.cardBg;
   ctx.fill();
+
+  if (bgImg) {
+    drawImageCover(ctx, bgImg, cardX, cardY, cardW, cardH, bgOpacityRatio, 22);
+  }
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 22);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = canvasTheme.cardBorder;
   ctx.stroke();
 
   // Header
   const headerH = 88;
   drawRoundedRect(ctx, cardX + 28, cardY + 24, 72, 38, 9);
-  ctx.fillStyle = '#0f766e';
+  ctx.fillStyle = canvasTheme.brandBg;
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = canvasTheme.brandText;
   ctx.font = `700 19px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PSU', cardX + 64, cardY + 43);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = canvasTheme.textPrimary;
   ctx.font = `700 30px ${FONT_SANS}`;
   ctx.fillText(title, cardX + 116, cardY + 43);
 
@@ -245,9 +439,9 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   const badgeW = ctx.measureText(summaryText).width + 38;
   const badgeX = cardX + cardW - 28 - badgeW;
   drawRoundedRect(ctx, badgeX, cardY + 24, badgeW, 38, 19);
-  ctx.fillStyle = '#ccfbf1';
+  ctx.fillStyle = canvasTheme.badgeBg;
   ctx.fill();
-  ctx.fillStyle = '#0f766e';
+  ctx.fillStyle = canvasTheme.badgeText;
   ctx.textAlign = 'center';
   ctx.fillText(summaryText, badgeX + badgeW / 2, cardY + 43);
 
@@ -260,7 +454,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   const gridW = cardW - 56;
   const gridH = cardH - headerH - footerH - unscheduledZoneH - (unscheduled.length > 0 ? 16 : 0);
 
-  const dayColW = 118;
+  const dayColW = 128;
   const hourHeaderH = 46;
   const trackW = gridW - dayColW;
   const rowH = (gridH - hourHeaderH) / activeDays.length;
@@ -268,27 +462,27 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
 
   // กรอบตาราง
   drawRoundedRect(ctx, gridX, gridY, gridW, gridH, 12);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = canvasTheme.gridBg;
   ctx.fill();
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = canvasTheme.gridLine;
   ctx.stroke();
 
   ctx.save();
   drawRoundedRect(ctx, gridX, gridY, gridW, gridH, 12);
   ctx.clip();
 
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = canvasTheme.headerBg;
   ctx.fillRect(gridX, gridY, gridW, hourHeaderH);
 
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = canvasTheme.gridLine;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(gridX, gridY + hourHeaderH);
   ctx.lineTo(gridX + gridW, gridY + hourHeaderH);
   ctx.stroke();
 
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = canvasTheme.textSecondary;
   ctx.font = `700 ${timeBounds.hourCount > 14 ? 13 : 15}px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -296,14 +490,14 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
 
   for (let h = 0; h < timeBounds.hourCount; h++) {
     const colX = gridX + dayColW + h * hourW;
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = canvasTheme.gridLineSoft;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(colX, gridY);
     ctx.lineTo(colX, gridY + gridH);
     ctx.stroke();
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = canvasTheme.textSecondary;
     ctx.fillText(
       `${String(timeBounds.startHour + h).padStart(2, '0')}:00`,
       colX + hourW / 2,
@@ -314,12 +508,17 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   // แถวรายวัน (จ.–ศ. + ส.–อา. ถ้ามี)
   activeDays.forEach(({ dayIdx, dayName }, rowIdx) => {
     const rowY = gridY + hourHeaderH + rowIdx * rowH;
+    const stripeColor = canvasTheme.dayStripes[dayIdx] || canvasTheme.brandBg;
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = canvasTheme.rowBg;
     ctx.fillRect(gridX, rowY, dayColW, rowH);
 
+    // แถบสีประจำวันด้านซ้ายตาม Figma
+    ctx.fillStyle = stripeColor;
+    ctx.fillRect(gridX, rowY, 5, rowH);
+
     if (rowIdx > 0) {
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeStyle = canvasTheme.gridLineSoft;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(gridX, rowY);
@@ -327,18 +526,18 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
       ctx.stroke();
     }
 
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = canvasTheme.gridLine;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(gridX + dayColW, rowY);
     ctx.lineTo(gridX + dayColW, rowY + rowH);
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = canvasTheme.textPrimary;
     ctx.font = `700 18px ${FONT_SANS}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(dayName, gridX + dayColW / 2, rowY + rowH / 2);
+    ctx.fillText(dayName, gridX + dayColW / 2 + 2, rowY + rowH / 2);
 
     const rawSlots = [];
     enrolledCourses.forEach((course, idx) => {
@@ -369,21 +568,16 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
       const y = rowY + 6 + laneIndex * laneH + 2;
       const h = laneH - 4;
 
-      drawRoundedRect(ctx, x, y, Math.max(w, 24), Math.max(h, 24), 10);
-      ctx.fillStyle = palette.bg;
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = palette.border;
-      ctx.stroke();
+      drawCourseBlock(ctx, x, y, Math.max(w, 24), Math.max(h, 24), 10, palette);
 
-      const innerPadX = 10;
-      const availW = Math.max(w - innerPadX * 2, 10);
+      const innerPadX = 12;
+      const availW = Math.max(w - innerPadX - 8, 10);
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = palette.text;
 
       if (laneCount === 1 && h >= 72) {
+        ctx.fillStyle = palette.code;
         ctx.font = `700 15px ${FONT_MONO}`;
         ctx.fillText(
           truncateText(ctx, `${course.code} (Sec ${course.sec})`, availW),
@@ -391,6 +585,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
           y + 10
         );
 
+        ctx.fillStyle = canvasTheme.textPrimary;
         ctx.font = `600 15px ${FONT_SANS}`;
         ctx.fillText(
           truncateText(ctx, course.nameTh || course.nameEn || '', availW),
@@ -398,11 +593,12 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
           y + 34
         );
 
-        ctx.fillStyle = palette.sub;
+        ctx.fillStyle = canvasTheme.textSecondary;
         ctx.font = `500 13px ${FONT_MONO}`;
         const meta = `${slot.timeText || `${formatMinuteLabel(slot.start)}–${formatMinuteLabel(slot.end)}`} · ${course.section?.room || '-'}`;
         ctx.fillText(truncateText(ctx, meta, availW), x + innerPadX, y + h - 24);
       } else {
+        ctx.fillStyle = palette.code;
         ctx.font = `700 13px ${FONT_MONO}`;
         ctx.fillText(
           truncateText(ctx, `${course.code} · ${course.nameTh || ''}`, availW),
@@ -410,7 +606,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
           y + 6
         );
         if (h >= 40) {
-          ctx.fillStyle = palette.sub;
+          ctx.fillStyle = canvasTheme.textSecondary;
           ctx.font = `500 12px ${FONT_MONO}`;
           ctx.fillText(
             truncateText(ctx, `Sec ${course.sec} · ${course.section?.room || '-'}`, availW),
@@ -428,15 +624,15 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   if (unscheduled.length > 0) {
     const boxY = gridY + gridH + 16;
     drawRoundedRect(ctx, gridX, boxY, gridW, unscheduledZoneH, 12);
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = canvasTheme.headerBg;
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = canvasTheme.gridLine;
     ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = canvasTheme.textSecondary;
     ctx.font = `700 15px ${FONT_SANS}`;
     ctx.fillText(
       `รายวิชาออนไลน์ / ไม่ระบุวัน-เวลาเรียน (${unscheduled.length} วิชา)`,
@@ -454,13 +650,13 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
       const cx = gridX + 16 + idx * (itemW + gap);
       const cy = boxY + 42;
       drawRoundedRect(ctx, cx, cy, itemW, 62, 8);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = canvasTheme.unscheduledCardBg;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeStyle = canvasTheme.gridLine;
       ctx.stroke();
 
-      ctx.fillStyle = '#0f766e';
+      ctx.fillStyle = canvasTheme.badgeText;
       ctx.font = `700 14px ${FONT_MONO}`;
       ctx.fillText(
         truncateText(ctx, `${course.code} · Sec ${course.sec}`, itemW - 20),
@@ -468,7 +664,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
         cy + 10
       );
 
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = canvasTheme.textPrimary;
       ctx.font = `600 14px ${FONT_SANS}`;
       ctx.fillText(
         truncateText(ctx, `${course.nameTh || ''} (${course.section?.room || 'ONLINE'})`, itemW - 20),
@@ -482,17 +678,17 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
       const cx = gridX + 16 + 3 * (itemW + gap);
       const cy = boxY + 42;
       drawRoundedRect(ctx, cx, cy, itemW, 62, 8);
-      ctx.fillStyle = '#ccfbf1';
+      ctx.fillStyle = canvasTheme.unscheduledOverflowBg;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#0f766e';
+      ctx.strokeStyle = canvasTheme.unscheduledOverflowBorder;
       ctx.stroke();
 
-      ctx.fillStyle = '#0f766e';
+      ctx.fillStyle = canvasTheme.unscheduledOverflowText;
       ctx.font = `700 14px ${FONT_SANS}`;
       ctx.fillText(`+ อีก ${remaining.length} วิชา`, cx + 12, cy + 10);
 
-      ctx.fillStyle = '#134e4a';
+      ctx.fillStyle = canvasTheme.textPrimary;
       ctx.font = `500 13px ${FONT_MONO}`;
       ctx.fillText(
         truncateText(ctx, remaining.map((c) => c.code).join(', '), itemW - 24),
@@ -505,7 +701,7 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
   // Footer
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#64748b';
+  ctx.fillStyle = canvasTheme.textMuted;
   ctx.font = `500 13px ${FONT_SANS}`;
   const nowStr = new Date().toLocaleDateString('th-TH', {
     year: 'numeric',
@@ -513,14 +709,23 @@ function renderLandscapeCanvas(ctx, width, height, enrolledCourses, title, prese
     day: 'numeric',
   });
   ctx.fillText(
-    `สร้างจาก ม.อ. จัดตารางเรียน · ${presetConfig.footerTag} · ${nowStr}`,
+    `สร้างจาก PSU Class Schedule · ${presetConfig.footerTag} · ${nowStr}`,
     cardX + cardW - 28,
     cardY + cardH - 18
   );
 }
 
-function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, presetConfig) {
-  const paletteMap = getCoursePaletteMap(enrolledCourses);
+function renderPortraitCanvas(
+  ctx,
+  width,
+  height,
+  enrolledCourses,
+  title,
+  presetConfig,
+  renderOpts
+) {
+  const { canvasTheme, courseColors, bgImg, bgOpacityRatio } = renderOpts;
+  const paletteMap = getCoursePaletteMap(enrolledCourses, courseColors, canvasTheme.mode);
   const activeDays = getActiveDays(enrolledCourses);
   const unscheduled = enrolledCourses.filter(
     (c) => !c.section?.slots || c.section.slots.length === 0
@@ -530,32 +735,36 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
 
   // พื้นหลังแนวตั้ง
   const grad = ctx.createLinearGradient(0, 0, 0, height);
-  grad.addColorStop(0, '#f0fdfa');
-  grad.addColorStop(0.35, '#f8fafc');
-  grad.addColorStop(1, '#f1f5f9');
+  grad.addColorStop(0, canvasTheme.portraitBgStops[0]);
+  grad.addColorStop(0.35, canvasTheme.portraitBgStops[1]);
+  grad.addColorStop(1, canvasTheme.portraitBgStops[2]);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
+
+  if (bgImg) {
+    drawImageCover(ctx, bgImg, 0, 0, width, height, bgOpacityRatio, 0);
+  }
 
   const padX = isIpadPortrait ? 52 : 56;
   let cursorY = presetConfig.topSafePad || 120; // เผื่อ Safe area ด้านบนสำหรับนาฬิกาหน้าจอล็อก
 
   // Header
   drawRoundedRect(ctx, padX, cursorY, 78, 42, 10);
-  ctx.fillStyle = '#0f766e';
+  ctx.fillStyle = canvasTheme.brandBg;
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = canvasTheme.brandText;
   ctx.font = `700 20px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PSU', padX + 39, cursorY + 21);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = canvasTheme.textPrimary;
   ctx.font = `700 ${isIpadPortrait ? 36 : 38}px ${FONT_SANS}`;
   ctx.fillText(title, padX + 96, cursorY + 21);
 
   cursorY += 62;
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = canvasTheme.textSecondary;
   ctx.font = `600 22px ${FONT_SANS}`;
   ctx.fillText(`รวม ${enrolledCourses.length} รายวิชา · ${totalCredits} หน่วยกิต`, padX, cursorY);
 
@@ -585,7 +794,7 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
       });
     });
     items.sort((a, b) => a.slot.start - b.slot.start);
-    return { dayName, items };
+    return { dayIdx, dayName, items };
   });
 
   const weights = dayGroups.map((g) =>
@@ -597,34 +806,44 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
   dayGroups.forEach((group, idx) => {
     const boxH = (weights[idx] / totalWeight) * usableH;
     const boxW = width - padX * 2;
+    const stripeColor = canvasTheme.dayStripes[group.dayIdx] || canvasTheme.brandBg;
 
     drawRoundedRect(ctx, padX, cursorY, boxW, boxH, 18);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = canvasTheme.dayPillBg;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = canvasTheme.dayPillBorder;
     ctx.stroke();
 
     const labelW = isIpadPortrait ? 160 : 148;
     ctx.save();
     drawRoundedRect(ctx, padX, cursorY, boxW, boxH, 18);
     ctx.clip();
-    ctx.fillStyle = group.items.length > 0 ? '#0f766e' : '#e2e8f0';
+    ctx.fillStyle = canvasTheme.rowBg;
     ctx.fillRect(padX, cursorY, labelW, boxH);
+    ctx.fillStyle = stripeColor;
+    ctx.fillRect(padX, cursorY, 7, boxH);
     ctx.restore();
+
+    ctx.strokeStyle = canvasTheme.gridLineSoft;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(padX + labelW, cursorY);
+    ctx.lineTo(padX + labelW, cursorY + boxH);
+    ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = group.items.length > 0 ? '#ffffff' : '#64748b';
+    ctx.fillStyle = group.items.length > 0 ? canvasTheme.textPrimary : canvasTheme.textMuted;
     ctx.font = `700 24px ${FONT_SANS}`;
-    ctx.fillText(group.dayName, padX + labelW / 2, cursorY + boxH / 2);
+    ctx.fillText(group.dayName, padX + labelW / 2 + 3, cursorY + boxH / 2);
 
     const contentX = padX + labelW + 20;
     const contentW = boxW - labelW - 40;
 
     if (group.items.length === 0) {
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = canvasTheme.textMuted;
       ctx.font = `500 21px ${FONT_SANS}`;
       ctx.fillText('ไม่มีคาบเรียนในวันนี้', contentX, cursorY + boxH / 2);
     } else {
@@ -635,50 +854,44 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
 
       group.items.forEach(({ course, slot, palette }, itemIdx) => {
         const iy = cursorY + innerPad + itemIdx * (itemH + itemGap);
-        drawRoundedRect(ctx, contentX, iy, contentW, itemH, 12);
-        ctx.fillStyle = palette.bg;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = palette.border;
-        ctx.stroke();
+        drawCourseBlock(ctx, contentX, iy, contentW, itemH, 12, palette);
 
         const timeText =
           slot.timeText || `${formatMinuteLabel(slot.start)}–${formatMinuteLabel(slot.end)}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
 
-        const midY = iy + itemH / 2;
         if (itemH >= 72) {
-          ctx.fillStyle = palette.text;
+          ctx.fillStyle = palette.code;
           ctx.font = `700 21px ${FONT_MONO}`;
           ctx.fillText(
-            truncateText(ctx, `${timeText}  |  ${course.code} (Sec ${course.sec})`, contentW - 28),
-            contentX + 16,
+            truncateText(ctx, `${timeText}  |  ${course.code} (Sec ${course.sec})`, contentW - 32),
+            contentX + 18,
             iy + itemH * 0.34
           );
 
           ctx.font = `600 20px ${FONT_SANS}`;
-          ctx.fillStyle = palette.sub;
+          ctx.fillStyle = canvasTheme.textPrimary;
           ctx.fillText(
             truncateText(
               ctx,
               `${course.nameTh || ''} · ห้อง ${course.section?.room || '-'}`,
-              contentW - 28
+              contentW - 32
             ),
-            contentX + 16,
+            contentX + 18,
             iy + itemH * 0.69
           );
         } else {
-          ctx.fillStyle = palette.text;
+          ctx.fillStyle = palette.code;
           ctx.font = `700 18px ${FONT_SANS}`;
           ctx.fillText(
             truncateText(
               ctx,
               `${timeText} · ${course.code} ${course.nameTh || ''} (Sec ${course.sec}) · ${course.section?.room || '-'}`,
-              contentW - 24
+              contentW - 28
             ),
-            contentX + 14,
-            midY
+            contentX + 16,
+            iy + itemH / 2
           );
         }
       });
@@ -692,15 +905,15 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
     const uW = width - padX * 2;
     const uH = unscheduledReserve;
     drawRoundedRect(ctx, padX, cursorY, uW, uH, 18);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = canvasTheme.unscheduledCardBg;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = canvasTheme.dayPillBorder;
     ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#0f766e';
+    ctx.fillStyle = canvasTheme.badgeText;
     ctx.font = `700 21px ${FONT_SANS}`;
     ctx.fillText(
       `วิชาออนไลน์ / ไม่ระบุเวลา (${unscheduled.length} วิชา)`,
@@ -712,14 +925,14 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
       const ly = cursorY + 56 + idx * 36;
       const roomText = course.section?.room || 'ONLINE';
       const lineText = `${course.code} (Sec ${course.sec}) · ${course.nameTh || ''} · ${roomText}`;
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = canvasTheme.textPrimary;
       ctx.font = `500 19px ${FONT_SANS}`;
       ctx.fillText(truncateText(ctx, lineText, uW - 44), padX + 22, ly);
     });
 
     if (hasOverflow) {
       const ly = cursorY + 56 + visibleUnscheduled.length * 36;
-      ctx.fillStyle = '#0f766e';
+      ctx.fillStyle = canvasTheme.badgeText;
       ctx.font = `600 18px ${FONT_SANS}`;
       ctx.fillText(`+ อีก ${unscheduled.length - 4} วิชา`, padX + 22, ly);
     }
@@ -728,30 +941,37 @@ function renderPortraitCanvas(ctx, width, height, enrolledCourses, title, preset
   // Footer
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#64748b';
+  ctx.fillStyle = canvasTheme.textMuted;
   ctx.font = `500 18px ${FONT_SANS}`;
-  ctx.fillText(`ม.อ. จัดตารางเรียน · ${presetConfig.footerTag}`, width / 2, height - 34);
-}
-
-function resolvePreset(options = {}) {
-  if (options.preset && PNG_PRESETS[options.preset]) {
-    return PNG_PRESETS[options.preset];
-  }
-  if (options.orientation === 'portrait') {
-    return PNG_PRESETS.mobile;
-  }
-  return PNG_PRESETS.desktop;
+  ctx.fillText(`PSU Class Schedule · ${presetConfig.footerTag}`, width / 2, height - 34);
 }
 
 /**
  * สร้างและดาวน์โหลดรูปตารางเรียน PNG ความคมชัดสูง (Scale 2x)
  */
 export async function exportTimetablePng(enrolledCourses = [], options = {}) {
-  const { title = 'ตารางเรียน ม.อ.' } = options;
+  const {
+    activePlan = '',
+    title,
+    theme = 'light',
+    bgPreset = 'default',
+    bgImageUrl = null,
+    bgOpacity = 18,
+    includeBg = true,
+    courseColors = {},
+  } = options;
 
   if (typeof document === 'undefined') {
     throw new Error('ไม่สามารถสร้างรูปภาพนอกสภาพแวดล้อมเบราว์เซอร์ได้');
   }
+
+  const effectiveTitle =
+    title || (activePlan ? `แผน ${activePlan} · ตารางเรียน ม.อ.` : 'ตารางเรียน ม.อ.');
+
+  const bgImg = includeBg && bgImageUrl ? await loadImageSafely(bgImageUrl) : null;
+  const effectiveBgPreset = includeBg ? bgPreset : 'default';
+  const canvasTheme = getCanvasTheme(theme, effectiveBgPreset, Boolean(bgImg));
+  const bgOpacityRatio = Math.min(1, Math.max(0, (Number(bgOpacity) || 0) / 100));
 
   if (document.fonts?.ready) {
     try {
@@ -775,14 +995,22 @@ export async function exportTimetablePng(enrolledCourses = [], options = {}) {
 
   ctx.scale(scale, scale);
 
+  const renderOpts = {
+    canvasTheme,
+    courseColors,
+    bgImg,
+    bgOpacityRatio,
+  };
+
   if (presetConfig.layout === 'portrait') {
     renderPortraitCanvas(
       ctx,
       presetConfig.width,
       presetConfig.height,
       enrolledCourses,
-      title,
-      presetConfig
+      effectiveTitle,
+      presetConfig,
+      renderOpts
     );
   } else {
     renderLandscapeCanvas(
@@ -790,12 +1018,13 @@ export async function exportTimetablePng(enrolledCourses = [], options = {}) {
       presetConfig.width,
       presetConfig.height,
       enrolledCourses,
-      title,
-      presetConfig
+      effectiveTitle,
+      presetConfig,
+      renderOpts
     );
   }
 
-  const filename = sanitizeFilename(presetConfig.filename, '.png');
+  const filename = resolveExportFilename(presetConfig, activePlan);
 
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((result) => {
