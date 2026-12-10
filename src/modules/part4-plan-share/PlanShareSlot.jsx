@@ -16,6 +16,7 @@ import {
   saveShareBaseUrl,
 } from './planShareUrl.js';
 import { generateQrPathData } from './qrCodeSvg.js';
+import { DEFAULT_PLAN_NAMES } from './planStore.js';
 import { useMultiPlan } from './useMultiPlan.js';
 import './planShare.css';
 
@@ -178,6 +179,8 @@ export function PlanShareSlot({
   onSyncPlansState = null,
   showQuickTabs = true,
   triggerLabel = 'จัดการแผน A/B/C',
+  splitShareMode = false,
+  externalOpenRequest = null,
   subjects = [],
   manifest = null,
   semesterId = '2569-2',
@@ -208,6 +211,7 @@ export function PlanShareSlot({
   });
 
   const [isOpen, setIsOpen] = useState(false);
+  const [popoverMode, setPopoverMode] = useState('manage'); // 'manage' | 'share'
   const [activeTab, setActiveTab] = useState('manage'); // 'manage' | 'diff' | 'json'
 
   // Tab 1: Plan cards + collapsible cross-plan copy
@@ -263,6 +267,76 @@ export function PlanShareSlot({
 
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+  const lastOpenNonceRef = useRef(0);
+  const slotRootRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+
+    function handleDocumentMouseDown(event) {
+      if (!slotRootRef.current || slotRootRef.current.contains(event.target)) {
+        return;
+      }
+      if (event.target?.closest?.('.m1-topbar-right .m1-btn-secondary')) {
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    function handleDocumentKeyDown(event) {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      if (editingPlanId) {
+        setEditingPlanId(null);
+        return;
+      }
+      setIsOpen(false);
+    }
+
+    document.addEventListener('mousedown', handleDocumentMouseDown);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentMouseDown);
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [isOpen, editingPlanId]);
+
+  useEffect(() => {
+    const nonce = externalOpenRequest?.nonce;
+    if (!nonce || nonce === lastOpenNonceRef.current) {
+      return;
+    }
+    lastOpenNonceRef.current = nonce;
+    const requestedMode = externalOpenRequest.mode === 'share' ? 'share' : 'manage';
+    if (splitShareMode && requestedMode === 'share') {
+      if (isOpen && popoverMode === 'share') {
+        setIsOpen(false);
+        return;
+      }
+      setPopoverMode('share');
+      setActiveTab('json');
+      if (externalOpenRequest.backupSubTab) {
+        setBackupSubTab(externalOpenRequest.backupSubTab);
+      }
+      setIsOpen(true);
+      setFeedback('');
+      setActionError('');
+      return;
+    }
+    setPopoverMode(requestedMode);
+    setIsOpen(true);
+    if (externalOpenRequest.tab) {
+      setActiveTab(externalOpenRequest.tab);
+    }
+    if (externalOpenRequest.backupSubTab) {
+      setBackupSubTab(externalOpenRequest.backupSubTab);
+    }
+    setFeedback('');
+    setActionError('');
+  }, [externalOpenRequest, splitShareMode, isOpen, popoverMode]);
 
   useEffect(() => {
     setSharePlanId(activePlanId);
@@ -495,10 +569,16 @@ export function PlanShareSlot({
 
   function handleSubmitRename(e, planId) {
     e.preventDefault();
-    if (!draftName.trim()) {
+    const trimmed = draftName.trim();
+    if (!trimmed) {
+      const defaultName = DEFAULT_PLAN_NAMES[planId];
+      renamePlan(planId, defaultName);
+      setEditingPlanId(null);
+      setActionError('');
+      setFeedback(`คืนชื่อเดิมแผน ${planId} เรียบร้อยแล้ว`);
       return;
     }
-    renamePlan(planId, draftName);
+    renamePlan(planId, trimmed);
     setEditingPlanId(null);
     setActionError('');
     setFeedback(`เปลี่ยนชื่อแผน ${planId} เรียบร้อยแล้ว`);
@@ -590,6 +670,21 @@ export function PlanShareSlot({
       );
     } catch {
       setActionError('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้');
+    }
+  }
+
+  async function handlePasteFriendLink() {
+    setFriendLoadError('');
+    try {
+      if (!navigator.clipboard?.readText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      const text = await navigator.clipboard.readText();
+      if (typeof text === 'string' && text.trim()) {
+        setFriendShareInput(text.trim());
+      }
+    } catch {
+      setFriendLoadError('เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ด กรุณากดวาง (Ctrl+V) ในช่องข้อความแทน');
     }
   }
 
@@ -781,11 +876,29 @@ export function PlanShareSlot({
     setFeedback(`บันทึกแผนที่เพื่อนแชร์ลงแผน ${receiverTargetId} (${result.courseCount} วิชา) แล้ว`);
   }
 
+  function getPlanLabel(id) {
+    return plans[id]?.name || `แผน ${id}`;
+  }
+
+  function handleDiffBaseChange(nextId) {
+    if (nextId === diffTargetId) {
+      setDiffTargetId(diffBaseId);
+    }
+    setDiffBaseId(nextId);
+  }
+
+  function handleDiffTargetChange(nextId) {
+    if (nextId === diffBaseId) {
+      setDiffBaseId(diffTargetId);
+    }
+    setDiffTargetId(nextId);
+  }
+
   const copyDisabled =
     sourceCourses.length === 0 || (copyScope === 'selected' && selectedSubjectIds.length === 0);
 
   return (
-    <div className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
+    <div ref={slotRootRef} className="part4-plan-share" aria-label="ตัวจัดการแผนสำรอง">
       {showQuickTabs && (
         <div className="part4-plan-tabs" role="tablist" aria-label="เลือกแผนตารางเรียน">
           {planList.map((plan) => (
@@ -807,9 +920,22 @@ export function PlanShareSlot({
 
       <button
         type="button"
-        className={`part4-manage-btn${isOpen ? ' is-open' : ''}`}
-        aria-expanded={isOpen}
+        className={`part4-manage-btn${isOpen && (!splitShareMode || popoverMode === 'manage') ? ' is-open' : ''}`}
+        aria-expanded={isOpen && (!splitShareMode || popoverMode === 'manage')}
         onClick={() => {
+          if (splitShareMode) {
+            if (isOpen && popoverMode === 'manage') {
+              setIsOpen(false);
+              return;
+            }
+            if (popoverMode === 'share' && activeTab === 'json') {
+              setActiveTab('manage');
+            }
+            setPopoverMode('manage');
+            setIsOpen(true);
+            clearMessages();
+            return;
+          }
           setIsOpen((prev) => !prev);
           clearMessages();
         }}
@@ -819,12 +945,14 @@ export function PlanShareSlot({
 
       {isOpen && (
         <div
-          className={`part4-popover${activeTab === 'diff' ? ' is-wide' : ''}`}
+          className={`part4-popover${activeTab === 'diff' && (!splitShareMode || popoverMode === 'manage') ? ' is-wide' : ''}`}
           role="dialog"
-          aria-label={TAB_TITLES[activeTab]}
+          aria-label={splitShareMode && popoverMode === 'share' ? 'แชร์และสำรองแผน' : TAB_TITLES[activeTab]}
         >
           <div className="part4-popover-header">
-            <h3 className="part4-popover-title">{TAB_TITLES[activeTab]}</h3>
+            <h3 className="part4-popover-title">
+              {splitShareMode && popoverMode === 'share' ? 'แชร์และสำรองแผน' : TAB_TITLES[activeTab]}
+            </h3>
             <button
               type="button"
               className="part4-close-btn"
@@ -835,43 +963,52 @@ export function PlanShareSlot({
             </button>
           </div>
 
-          <div className="part4-subtabs" role="tablist" aria-label="หมวดจัดการแผน">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'manage'}
-              className={`part4-subtab${activeTab === 'manage' ? ' is-active' : ''}`}
-              onClick={() => handleSelectTab('manage')}
-            >
-              แผนของฉัน
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'diff'}
-              className={`part4-subtab${activeTab === 'diff' ? ' is-active' : ''}`}
-              onClick={() => handleSelectTab('diff')}
-            >
-              เทียบแผน
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'json'}
-              className={`part4-subtab${activeTab === 'json' ? ' is-active' : ''}`}
-              onClick={() => handleSelectTab('json')}
-            >
-              สำรองไฟล์และแชร์แผนการเรียน
-            </button>
-          </div>
+          {(!splitShareMode || popoverMode === 'manage') && (
+            <div className="part4-subtabs" role="tablist" aria-label="หมวดจัดการแผน">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'manage'}
+                className={`part4-subtab${activeTab === 'manage' ? ' is-active' : ''}`}
+                onClick={() => handleSelectTab('manage')}
+              >
+                แผนของฉัน
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'diff'}
+                className={`part4-subtab${activeTab === 'diff' ? ' is-active' : ''}`}
+                onClick={() => handleSelectTab('diff')}
+              >
+                เทียบแผน
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'json'}
+                className={`part4-subtab${splitShareMode ? ' part4-mobile-only-tab' : ''}${activeTab === 'json' ? ' is-active' : ''}`}
+                onClick={() => handleSelectTab('json')}
+              >
+                แชร์ &amp; สำรอง
+              </button>
+            </div>
+          )}
 
-          {activeTab === 'manage' && (
+          {activeTab === 'manage' && (!splitShareMode || popoverMode === 'manage') && (
             <div className="part4-tab-body">
               <div className="part4-plan-list">
                 {planList.map((plan) => (
                   <div
                     key={plan.id}
-                    className={`part4-plan-row${plan.isActive ? ' is-active' : ''}`}
+                    className={`part4-plan-row${plan.isActive ? ' is-active' : ' is-clickable'}`}
+                    onClick={() => {
+                      if (editingPlanId === plan.id || plan.isActive) {
+                        return;
+                      }
+                      setConfirmResetPlanId(null);
+                      switchPlan(plan.id);
+                    }}
                   >
                     <div className="part4-plan-row-top">
                       <div className="part4-plan-row-title-group">
@@ -890,6 +1027,7 @@ export function PlanShareSlot({
                     {editingPlanId === plan.id ? (
                       <form
                         className="part4-inline-form"
+                        onClick={(e) => e.stopPropagation()}
                         onSubmit={(e) => handleSubmitRename(e, plan.id)}
                       >
                         <input
@@ -897,6 +1035,13 @@ export function PlanShareSlot({
                           className="part4-input"
                           value={draftName}
                           maxLength={40}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingPlanId(null);
+                            }
+                          }}
                           onChange={(e) => setDraftName(e.target.value)}
                           aria-label={`ชื่อใหม่สำหรับแผน ${plan.id}`}
                         />
@@ -906,42 +1051,60 @@ export function PlanShareSlot({
                         <button
                           type="button"
                           className="part4-btn-xs"
-                          onClick={() => setEditingPlanId(null)}
+                          disabled={
+                            plan.name === DEFAULT_PLAN_NAMES[plan.id] &&
+                            draftName.trim() === DEFAULT_PLAN_NAMES[plan.id]
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            renamePlan(plan.id, DEFAULT_PLAN_NAMES[plan.id]);
+                            setEditingPlanId(null);
+                            setActionError('');
+                            setFeedback(`คืนชื่อเดิมแผน ${plan.id} เรียบร้อยแล้ว`);
+                          }}
+                        >
+                          คืนชื่อเดิม
+                        </button>
+                        <button
+                          type="button"
+                          className="part4-btn-xs"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingPlanId(null);
+                          }}
                         >
                           ยกเลิก
                         </button>
                       </form>
                     ) : (
                       <div className="part4-plan-row-actions">
-                        <button
-                          type="button"
-                          className={`part4-btn-xs${plan.isActive ? ' is-primary' : ''}`}
-                          disabled={plan.isActive}
-                          onClick={() => {
-                            setConfirmResetPlanId(null);
-                            switchPlan(plan.id);
-                          }}
-                        >
-                          {plan.isActive ? 'กำลังใช้งาน' : 'ใช้งาน'}
-                        </button>
+                        {plan.isActive ? (
+                          <span className="part4-active-pill">กำลังใช้งาน</span>
+                        ) : (
+                          <span className="part4-switch-hint">คลิกการ์ดเพื่อใช้งาน</span>
+                        )}
                         <button
                           type="button"
                           className="part4-btn-xs"
-                          onClick={() => handleStartRename(plan)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStartRename(plan);
+                          }}
                         >
                           เปลี่ยนชื่อ
                         </button>
 
                         {confirmResetPlanId === plan.id ? (
-                          <div className="part4-confirm-group">
+                          <div className="part4-confirm-group" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               className="part4-btn-xs is-danger-confirm"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 resetPlan(plan.id);
                                 setConfirmResetPlanId(null);
                                 setActionError('');
-                                setFeedback(`ล้างรายวิชาในแผน ${plan.id} แล้ว`);
+                                setFeedback(`ล้างรายวิชาใน${getPlanLabel(plan.id)}แล้ว`);
                               }}
                             >
                               ยืนยันล้าง
@@ -949,7 +1112,10 @@ export function PlanShareSlot({
                             <button
                               type="button"
                               className="part4-btn-xs"
-                              onClick={() => setConfirmResetPlanId(null)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmResetPlanId(null);
+                              }}
                             >
                               ยกเลิก
                             </button>
@@ -959,7 +1125,8 @@ export function PlanShareSlot({
                             type="button"
                             className="part4-btn-xs is-danger"
                             disabled={plan.stats.courseCount === 0}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setConfirmResetPlanId(plan.id);
                               clearMessages();
                             }}
@@ -1018,7 +1185,7 @@ export function PlanShareSlot({
                         >
                           {planIds.map((id) => (
                             <option key={id} value={id}>
-                              แผน {id} ({plans[id].courses.length} วิชา)
+                              {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                             </option>
                           ))}
                         </select>
@@ -1038,7 +1205,7 @@ export function PlanShareSlot({
                             .filter((id) => id !== sourcePlanId)
                             .map((id) => (
                               <option key={id} value={id}>
-                                แผน {id} ({plans[id].courses.length} วิชา)
+                                {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                               </option>
                             ))}
                         </select>
@@ -1118,7 +1285,7 @@ export function PlanShareSlot({
             </div>
           )}
 
-          {activeTab === 'diff' && (
+          {activeTab === 'diff' && (!splitShareMode || popoverMode === 'manage') && (
             <div className="part4-tab-body">
               <div className="part4-segment-bar" role="tablist" aria-label="โหมดการเทียบแผน">
                 <button
@@ -1167,12 +1334,12 @@ export function PlanShareSlot({
                       <select
                         className="part4-select"
                         value={diffBaseId}
-                        onChange={(e) => setDiffBaseId(e.target.value)}
+                        onChange={(e) => handleDiffBaseChange(e.target.value)}
                         aria-label="เลือกแผนฝั่งซ้าย"
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            แผน {id}
+                            {getPlanLabel(id)}
                           </option>
                         ))}
                       </select>
@@ -1186,12 +1353,12 @@ export function PlanShareSlot({
                       <select
                         className="part4-select"
                         value={diffTargetId}
-                        onChange={(e) => setDiffTargetId(e.target.value)}
+                        onChange={(e) => handleDiffTargetChange(e.target.value)}
                         aria-label="เลือกแผนฝั่งขวา"
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            แผน {id}
+                            {getPlanLabel(id)}
                           </option>
                         ))}
                       </select>
@@ -1297,7 +1464,7 @@ export function PlanShareSlot({
                     >
                       {planIds.map((id) => (
                         <option key={id} value={id}>
-                          แผน {id} ({plans[id].courses.length})
+                          {getPlanLabel(id)} ({plans[id].courses.length})
                         </option>
                       ))}
                     </select>
@@ -1314,6 +1481,14 @@ export function PlanShareSlot({
                       placeholder="วางลิงก์ ?sharePlan=... ของเพื่อน"
                       aria-label="วางลิงก์แชร์ของเพื่อนเพื่อเทียบคาบว่าง"
                     />
+                    <button
+                      type="button"
+                      className="part4-btn-sm"
+                      onClick={handlePasteFriendLink}
+                      title="วางลิงก์จากคลิปบอร์ด"
+                    >
+                      วาง
+                    </button>
                     <button
                       type="submit"
                       className="part4-btn-sm is-primary"
@@ -1467,7 +1642,7 @@ export function PlanShareSlot({
             </div>
           )}
 
-          {activeTab === 'json' && (
+          {(activeTab === 'json' || (splitShareMode && popoverMode === 'share')) && (
             <div className="part4-tab-body">
               <div className="part4-segment-bar" role="tablist" aria-label="โหมดแชร์และสำรองไฟล์">
                 <button
@@ -1511,7 +1686,7 @@ export function PlanShareSlot({
                     >
                       {planIds.map((id) => (
                         <option key={id} value={id}>
-                          แผน {id} ({plans[id].courses.length} วิชา)
+                          {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                         </option>
                       ))}
                     </select>
@@ -1694,7 +1869,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            แผน {id} ({plans[id].courses.length} วิชา)
+                            {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                           </option>
                         ))}
                       </select>
@@ -1719,7 +1894,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            ลงแผน {id} ({plans[id].courses.length} วิชา)
+                            ลง{getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                           </option>
                         ))}
                       </select>
@@ -1894,7 +2069,7 @@ export function PlanShareSlot({
                   >
                     {planIds.map((id) => (
                       <option key={id} value={id}>
-                        แผน {id} — {plans[id].name} ({plans[id].courses.length} วิชา)
+                        {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
                       </option>
                     ))}
                   </select>
