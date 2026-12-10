@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadCampusCatalog, loadCatalogManifest } from './data/catalogLoader';
 import { AutoSchedulerModal } from './modules/part3-timetable/AutoSchedulerModal';
 import './modules/part3-timetable/timetable.css';
@@ -18,6 +18,8 @@ import {
   FIGMA_DEMO_SUBJECTS,
   decodeScheduleShareHash,
 } from './modules/part1-ui/sampleCourses';
+import { PlanShareSlot } from './modules/part4-plan-share/PlanShareSlot';
+import { getCoursesSignature } from './modules/part4-plan-share/planStore';
 
 const PLANS_STORAGE_KEY = 'psu-schedule-part1-plans-v1';
 
@@ -72,6 +74,7 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
+  const hydratedCampusFilesRef = useRef(new Set());
 
   const [planState, setPlanState] = useState(loadInitialPlanState);
 
@@ -143,6 +146,100 @@ export default function App() {
   const activePlan = planState.activePlan;
   const enrolledCourses = planState.plans[activePlan] || [];
 
+  useEffect(() => {
+    if (!manifest || loadingCampus || enrolledCourses.length === 0) {
+      return;
+    }
+
+    const skippedIds = new Set();
+    for (const demoSubj of FIGMA_DEMO_SUBJECTS) {
+      if (demoSubj?.id) skippedIds.add(demoSubj.id);
+    }
+    for (const customSubj of customSubjects) {
+      if (customSubj?.id) skippedIds.add(customSubj.id);
+    }
+
+    const missingCourses = enrolledCourses.filter(
+      (course) =>
+        course?.subjectId &&
+        !skippedIds.has(course.subjectId) &&
+        !knownSubjectsById.has(course.subjectId)
+    );
+    if (missingCourses.length === 0) {
+      return;
+    }
+
+    const activeSem =
+      manifest.semesters?.find((s) => s.id === semesterId) ||
+      manifest.semesters?.find((s) => s.id === manifest.defaultSemester) ||
+      manifest.semesters?.[0];
+    if (!activeSem || !Array.isArray(activeSem.campuses) || activeSem.campuses.length === 0) {
+      return;
+    }
+
+    const hintedCodes = new Set();
+    let hasMissingCampusHint = false;
+    for (const course of missingCourses) {
+      const cCode = typeof course.campusCode === 'string' ? course.campusCode.trim() : '';
+      if (cCode && cCode !== campusCode) {
+        hintedCodes.add(cCode);
+      } else if (!cCode) {
+        hasMissingCampusHint = true;
+      }
+    }
+
+    const targetCampuses = activeSem.campuses.filter((campus) => {
+      if (!campus?.file || hydratedCampusFilesRef.current.has(campus.file)) {
+        return false;
+      }
+      if (campus.code === campusCode) {
+        return false;
+      }
+      return hasMissingCampusHint || hintedCodes.has(campus.code);
+    });
+
+    if (targetCampuses.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    Promise.allSettled(targetCampuses.map((campus) => loadCampusCatalog(campus.file))).then(
+      (settled) => {
+        if (cancelled) {
+          return;
+        }
+        const collected = [];
+        settled.forEach((entry, idx) => {
+          if (entry.status !== 'fulfilled') {
+            return;
+          }
+          hydratedCampusFilesRef.current.add(targetCampuses[idx].file);
+          if (Array.isArray(entry.value?.subjects)) {
+            collected.push(...entry.value.subjects);
+          }
+        });
+        if (collected.length > 0) {
+          setKnownSubjectsById((prev) => {
+            let next = null;
+            for (const subj of collected) {
+              if (subj && typeof subj.id === 'string' && subj.id && !prev.has(subj.id)) {
+                if (!next) {
+                  next = new Map(prev);
+                }
+                next.set(subj.id, subj);
+              }
+            }
+            return next || prev;
+          });
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [manifest, semesterId, campusCode, loadingCampus, enrolledCourses, knownSubjectsById, customSubjects]);
+
   const setEnrolledCourses = useCallback((updater) => {
     setPlanState((prev) => {
       const current = prev.plans[prev.activePlan] || [];
@@ -163,6 +260,31 @@ export default function App() {
       ...prev,
       activePlan: planId,
     }));
+  }, []);
+
+  const handleSyncPlansState = useCallback((nextSynced) => {
+    if (!nextSynced || !['A', 'B', 'C'].includes(nextSynced.activePlan)) return;
+    setPlanState((prev) => {
+      const nextA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
+      const nextB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
+      const nextC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
+      const unchanged =
+        prev.activePlan === nextSynced.activePlan &&
+        getCoursesSignature(prev.plans.A) === getCoursesSignature(nextA) &&
+        getCoursesSignature(prev.plans.B) === getCoursesSignature(nextB) &&
+        getCoursesSignature(prev.plans.C) === getCoursesSignature(nextC);
+      if (unchanged) {
+        return prev;
+      }
+      return {
+        activePlan: nextSynced.activePlan,
+        plans: {
+          A: nextA,
+          B: nextB,
+          C: nextC,
+        },
+      };
+    });
   }, []);
 
   const timetableSubjects = useMemo(() => {
@@ -197,6 +319,7 @@ export default function App() {
           nameEn: subject.nameEn,
           creditNum: subject.creditNum,
           campus: subject.campus,
+          campusCode: subject.campusCode,
           prerequisites: subject.prerequisites,
           sec: section.sec,
           section,
@@ -210,6 +333,30 @@ export default function App() {
     },
     [setEnrolledCourses]
   );
+
+  const handleRegisterKnownSubjects = useCallback((subjectList) => {
+    if (!Array.isArray(subjectList) || subjectList.length === 0) {
+      return;
+    }
+    setKnownSubjectsById((prev) => {
+      let next = null;
+      for (const subj of subjectList) {
+        if (subj && typeof subj.id === 'string' && subj.id && !prev.has(subj.id)) {
+          if (!next) {
+            next = new Map(prev);
+          }
+          next.set(subj.id, subj);
+        }
+      }
+      return next || prev;
+    });
+  }, []);
+
+  const handleRetryCatalog = useCallback(() => {
+    setLoadError(null);
+    setLoadingCampus(true);
+    setReloadTick((n) => n + 1);
+  }, []);
 
   const handleRemoveCourse = useCallback(
     (subjectId) => {
@@ -268,6 +415,24 @@ export default function App() {
         plans={planState.plans}
         onSelectPlan={handleSelectPlan}
         enrolledCourses={enrolledCourses}
+        planActionsSlot={
+          <PlanShareSlot
+            enrolledCourses={enrolledCourses}
+            onReplaceSchedule={setEnrolledCourses}
+            activePlanId={activePlan}
+            onSyncPlansState={handleSyncPlansState}
+            showQuickTabs={false}
+            triggerLabel="จัดการแผน"
+            subjects={timetableSubjects}
+            manifest={manifest}
+            semesterId={semesterId}
+            campusCode={campusCode}
+            loadingCampus={loadingCampus}
+            catalogLoadError={loadError}
+            onRetryCatalog={handleRetryCatalog}
+            onRegisterKnownSubjects={handleRegisterKnownSubjects}
+          />
+        }
       />
 
       {/* หน้าจอ Desktop (1440px): Search Bar แนวนอน + Hero Timetable Card แบบแยก Swimlane รายวัน */}

@@ -140,6 +140,7 @@ export function FigmaTopbar({
   plans = { A: [], B: [], C: [] },
   onSelectPlan,
   enrolledCourses = [],
+  planActionsSlot = null,
 }) {
   const {
     theme,
@@ -178,25 +179,28 @@ export function FigmaTopbar({
         </button>
       </div>
 
-      {/* ตรงกลาง (Desktop): แท็บสลับแผน A / B / C */}
-      <nav className="m1-plan-tabs m1-desktop-only" aria-label="แผนตารางเรียน">
-        {PLAN_IDS.map((planId) => {
-          const isActive = activePlan === planId;
-          const count = Array.isArray(plans?.[planId]) ? plans[planId].length : 0;
-          return (
-            <button
-              key={planId}
-              type="button"
-              className={`m1-plan-tab${isActive ? ' is-active' : ''}`}
-              aria-pressed={isActive}
-              onClick={() => onSelectPlan?.(planId)}
-              title={`สลับไปแผน ${planId}${count > 0 ? ` (${count} วิชา)` : ''}`}
-            >
-              แผน {planId}
-            </button>
-          );
-        })}
-      </nav>
+      {/* ตรงกลาง (Desktop): แท็บสลับแผน A / B / C + ปุ่มจัดการแผน */}
+      <div className="part4-topbar-center">
+        <nav className="m1-plan-tabs m1-desktop-only" aria-label="แผนตารางเรียน">
+          {PLAN_IDS.map((planId) => {
+            const isActive = activePlan === planId;
+            const count = Array.isArray(plans?.[planId]) ? plans[planId].length : 0;
+            return (
+              <button
+                key={planId}
+                type="button"
+                className={`m1-plan-tab${isActive ? ' is-active' : ''}`}
+                aria-pressed={isActive}
+                onClick={() => onSelectPlan?.(planId)}
+                title={`สลับไปแผน ${planId}${count > 0 ? ` (${count} วิชา)` : ''}`}
+              >
+                แผน {planId}
+              </button>
+            );
+          })}
+        </nav>
+        {planActionsSlot}
+      </div>
 
       {/* ฝั่งขวา (Desktop): แชร์, รูปพื้นหลัง, สว่าง/มืด, เซฟรูป / .ics */}
       <div className="m1-topbar-right m1-desktop-only">

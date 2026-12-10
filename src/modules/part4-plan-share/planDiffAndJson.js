@@ -10,6 +10,8 @@ import {
 export const PLAN_EXPORT_FORMAT = 'psu-timetable-plan-json';
 export const PLAN_EXPORT_VERSION = 1;
 export const MAX_IMPORT_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_IMPORT_COURSES = 60;
+export const MAX_SLOTS_PER_COURSE = 30;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -248,16 +250,29 @@ function validateImportedCourse(rawCourse, index) {
     if (!Array.isArray(rawCourse.section.slots)) {
       return { ok: false, error: `${rowLabel} มีรูปแบบ slots ไม่ใช่อาร์เรย์` };
     }
+    if (rawCourse.section.slots.length > MAX_SLOTS_PER_COURSE) {
+      return {
+        ok: false,
+        error: `${rowLabel} มีจำนวนคาบเรียนเกินขีดจำกัด (สูงสุด ${MAX_SLOTS_PER_COURSE} คาบ)`,
+      };
+    }
     for (let sIdx = 0; sIdx < rawCourse.section.slots.length; sIdx += 1) {
       const slot = rawCourse.section.slots[sIdx];
       if (!isPlainObject(slot)) {
         return { ok: false, error: `${rowLabel} มีข้อมูลคาบเรียน (slot ${sIdx + 1}) ไม่ถูกต้อง` };
       }
+      const day = Number(slot.day);
+      const start = Number(slot.start);
+      const end = Number(slot.end);
       if (
-        !Number.isFinite(Number(slot.day)) ||
-        !Number.isFinite(Number(slot.start)) ||
-        !Number.isFinite(Number(slot.end)) ||
-        Number(slot.start) > Number(slot.end)
+        !Number.isInteger(day) ||
+        day < 0 ||
+        day > 6 ||
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        end > 1440 ||
+        start > end
       ) {
         return {
           ok: false,
@@ -351,6 +366,14 @@ export function parsePlanImportJson(rawText) {
 
   if (!Array.isArray(parsed.courses)) {
     return { ok: false, data: null, error: 'ไม่พบรายการรายวิชา (courses) ในรูปแบบอาร์เรย์' };
+  }
+
+  if (parsed.courses.length > MAX_IMPORT_COURSES) {
+    return {
+      ok: false,
+      data: null,
+      error: `จำนวนรายวิชาในไฟล์เกินขีดจำกัดที่รองรับ (สูงสุด ${MAX_IMPORT_COURSES} วิชา)`,
+    };
   }
 
   const bySubject = new Map();
@@ -482,13 +505,29 @@ function mergeIntervals(intervals) {
  */
 export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
   const dayStart = Number.isFinite(Number(options.dayStart)) ? Number(options.dayStart) : 480;
-  const dayEnd = Number.isFinite(Number(options.dayEnd)) ? Number(options.dayEnd) : 1200;
+  const hasExplicitDayEnd = Number.isFinite(Number(options.dayEnd));
+  const baseDayEnd = hasExplicitDayEnd ? Number(options.dayEnd) : 1260;
   const minSlotMinutes = Number.isFinite(Number(options.minSlotMinutes))
     ? Math.max(1, Number(options.minSlotMinutes))
     : 30;
 
   const myExtracted = extractPlanDaySlots(myPlan);
   const friendExtracted = extractPlanDaySlots(friendPlan);
+
+  let effectiveDayEnd = baseDayEnd;
+  if (!hasExplicitDayEnd) {
+    let maxSlotEnd = baseDayEnd;
+    for (const daySlots of [...myExtracted.byDay.values(), ...friendExtracted.byDay.values()]) {
+      for (const item of daySlots) {
+        if (item.end > maxSlotEnd) {
+          maxSlotEnd = item.end;
+        }
+      }
+    }
+    if (maxSlotEnd > baseDayEnd) {
+      effectiveDayEnd = Math.min(1440, Math.ceil(maxSlotEnd / 60) * 60);
+    }
+  }
 
   const activeDayIds = [0, 1, 2, 3, 4];
   for (const weekendId of [5, 6]) {
@@ -510,7 +549,7 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
     const clampedBusy = [...myDaySlots, ...friendDaySlots]
       .map((s) => ({
         start: Math.max(dayStart, s.start),
-        end: Math.min(dayEnd, s.end),
+        end: Math.min(effectiveDayEnd, s.end),
       }))
       .filter((s) => s.end > s.start);
 
@@ -532,13 +571,13 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
       cursor = Math.max(cursor, busy.end);
     }
 
-    if (dayEnd - cursor >= minSlotMinutes) {
-      const durationMinutes = dayEnd - cursor;
+    if (effectiveDayEnd - cursor >= minSlotMinutes) {
+      const durationMinutes = effectiveDayEnd - cursor;
       freeSlots.push({
         start: cursor,
-        end: dayEnd,
+        end: effectiveDayEnd,
         durationMinutes,
-        label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(dayEnd)}`,
+        label: `${formatMinutesToTime(cursor)}–${formatMinutesToTime(effectiveDayEnd)}`,
         durationLabel: formatDurationThai(durationMinutes),
       });
     }
@@ -598,8 +637,8 @@ export function findCommonFreeSlots(myPlan, friendPlan, options = {}) {
 
   return {
     dayStart,
-    dayEnd,
-    dayWindowLabel: `${formatMinutesToTime(dayStart)}–${formatMinutesToTime(dayEnd)}`,
+    dayEnd: effectiveDayEnd,
+    dayWindowLabel: `${formatMinutesToTime(dayStart)}–${formatMinutesToTime(effectiveDayEnd)}`,
     minSlotMinutes,
     days,
     totalFreeSlots,

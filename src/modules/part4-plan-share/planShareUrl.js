@@ -9,8 +9,19 @@ import {
 export const SHARE_PARAM_KEY = 'sharePlan';
 export const SHARE_PAYLOAD_VERSION = 1;
 export const MAX_SHARE_TOKEN_LENGTH = 4096;
+export const MAX_SHARE_COURSES = 50;
 export const DEFAULT_FALLBACK_BASE_URL = 'http://localhost:5173';
 export const SHARE_BASE_URL_STORAGE_KEY = 'psu-timetable:part4:share-base-url:v1';
+
+const CAMPUS_CODE_PATTERN = /^[0-9A-Za-z_-]{1,8}$/;
+
+function sanitizeCampusCode(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  return CAMPUS_CODE_PATTERN.test(trimmed) ? trimmed : '';
+}
 
 function encodeBytesToBase64(bytes) {
   if (typeof Buffer === 'function') {
@@ -209,7 +220,7 @@ function extractShareToken(urlOrSearch) {
 }
 
 function buildEnrolledCourseFromCatalog(subject, section) {
-  return cloneCourse({
+  const coursePayload = {
     subjectId: subject.id,
     code: subject.code,
     nameTh: subject.nameTh,
@@ -220,11 +231,19 @@ function buildEnrolledCourseFromCatalog(subject, section) {
     url: subject.url,
     sec: section.sec,
     section,
-  });
+  };
+  if (typeof subject.campusCode === 'string' && subject.campusCode.trim()) {
+    coursePayload.campusCode = subject.campusCode.trim();
+  }
+  if (typeof subject.semester === 'string' && subject.semester.trim()) {
+    coursePayload.semester = subject.semester.trim();
+  }
+  return cloneCourse(coursePayload);
 }
 
 /**
- * Encodes a plan (name + compact course tuples [subjectId, sec]) into a compact Base64URL share link.
+ * Encodes a plan (name + compact course tuples [subjectId, sec] or [subjectId, sec, campusCode])
+ * into a compact Base64URL share link.
  *
  * @param {object} plan
  * @param {string|{ baseUrl?: string, origin?: string }} [optionsOrBaseUrl]
@@ -254,7 +273,8 @@ export function encodePlanToUrl(plan, optionsOrBaseUrl) {
       continue;
     }
     seen.add(id);
-    compactCourses.push([id, sec]);
+    const campusCode = sanitizeCampusCode(item?.campusCode);
+    compactCourses.push(campusCode ? [id, sec, campusCode] : [id, sec]);
   }
 
   if (compactCourses.length === 0) {
@@ -330,7 +350,7 @@ export function encodePlanToUrl(plan, optionsOrBaseUrl) {
  *   error: string|null
  * }}
  */
-export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) {
+function parseSharePayload(urlOrSearch) {
   const source =
     typeof urlOrSearch === 'string'
       ? urlOrSearch
@@ -341,7 +361,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: false,
       ok: false,
-      data: null,
+      parsed: null,
       error: null,
     };
   }
@@ -351,7 +371,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: true,
       ok: false,
-      data: null,
+      parsed: null,
       error: 'ลิงก์แชร์ไม่สมบูรณ์หรือมีขนาดยาวเกินกำหนด',
     };
   }
@@ -364,7 +384,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: true,
       ok: false,
-      data: null,
+      parsed: null,
       error: 'ลิงก์แชร์เสียหายหรือไม่สามารถถอดรหัสข้อมูลได้',
     };
   }
@@ -373,7 +393,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: true,
       ok: false,
-      data: null,
+      parsed: null,
       error: 'โครงสร้างข้อมูลในลิงก์แชร์ไม่ถูกต้อง',
     };
   }
@@ -382,7 +402,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: true,
       ok: false,
-      data: null,
+      parsed: null,
       error: `เวอร์ชันของลิงก์แชร์ไม่รองรับ (v: ${String(parsed.v)})`,
     };
   }
@@ -391,24 +411,144 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     return {
       hasShareParam: true,
       ok: false,
-      data: null,
+      parsed: null,
       error: 'ไม่พบรายการรายวิชาในลิงก์แชร์นี้',
     };
   }
 
+  if (parsed.c.length > MAX_SHARE_COURSES) {
+    return {
+      hasShareParam: true,
+      ok: false,
+      parsed: null,
+      error: `จำนวนรายวิชาในลิงก์แชร์เกินขีดจำกัดที่รองรับ (สูงสุด ${MAX_SHARE_COURSES} วิชา)`,
+    };
+  }
+
+  return {
+    hasShareParam: true,
+    ok: true,
+    parsed,
+    error: null,
+  };
+}
+
+/**
+ * Validates and inspects a shared plan URL without requiring the full course catalog,
+ * returning referenced entries and deduplicated optional campus codes.
+ *
+ * @param {string} [urlOrSearch]
+ * @returns {{
+ *   hasShareParam: boolean,
+ *   ok: boolean,
+ *   error: string|null,
+ *   planName: string|null,
+ *   entries: Array<{ rawKey: string, rawSec: string, campusCode: string|null }>,
+ *   campusCodes: string[]
+ * }}
+ */
+export function inspectShareUrl(urlOrSearch) {
+  const inspected = parseSharePayload(urlOrSearch);
+  if (!inspected.hasShareParam || !inspected.ok) {
+    return {
+      hasShareParam: inspected.hasShareParam,
+      ok: false,
+      error: inspected.error,
+      planName: null,
+      entries: [],
+      campusCodes: [],
+    };
+  }
+
+  const parsed = inspected.parsed;
+  const planName =
+    typeof parsed.n === 'string' && parsed.n.trim()
+      ? parsed.n.trim().slice(0, MAX_PLAN_NAME_LENGTH)
+      : 'แผนที่เพื่อนแชร์มา';
+
+  const entries = [];
+  const campusSet = new Set();
+
+  for (const entry of parsed.c) {
+    if (!Array.isArray(entry) || entry.length < 2) {
+      continue;
+    }
+    const rawKey = typeof entry[0] === 'string' ? entry[0].trim() : '';
+    const rawSec = typeof entry[1] === 'string' ? entry[1].trim() : '';
+    const rawCampus = sanitizeCampusCode(entry[2]) || null;
+    if (rawKey && rawSec) {
+      entries.push({ rawKey, rawSec, campusCode: rawCampus });
+    }
+    if (rawCampus) {
+      campusSet.add(rawCampus);
+    }
+  }
+
+  return {
+    hasShareParam: true,
+    ok: true,
+    error: null,
+    planName,
+    entries,
+    campusCodes: Array.from(campusSet),
+  };
+}
+
+/**
+ * Decodes and validates a shared plan payload from a URL, search string, or hash,
+ * matching each course tuple against `catalogSubjects`.
+ *
+ * @param {string} [urlOrSearch]
+ * @param {object[]} [catalogSubjects]
+ * @returns {{
+ *   hasShareParam: boolean,
+ *   ok: boolean,
+ *   data: {
+ *     version: number,
+ *     planName: string,
+ *     courses: object[],
+ *     matchedSubjects: object[],
+ *     missingCourses: Array<{ subjectKey: string, sec: string, reason: string }>,
+ *     stats: { courseCount: number, totalCredits: number, scheduledCount: number, unscheduledCount: number }
+ *   }|null,
+ *   error: string|null
+ * }}
+ */
+export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) {
+  const inspected = parseSharePayload(urlOrSearch);
+  if (!inspected.hasShareParam || !inspected.ok) {
+    return {
+      hasShareParam: inspected.hasShareParam,
+      ok: false,
+      data: null,
+      error: inspected.error,
+    };
+  }
+
+  const parsed = inspected.parsed;
   const catalogList = Array.isArray(catalogSubjects) ? catalogSubjects : [];
   const byId = new Map();
+  const byCampusAndCode = new Map();
   const byCode = new Map();
   for (const subj of catalogList) {
-    if (subj && typeof subj.id === 'string') {
+    if (!subj || typeof subj !== 'object') {
+      continue;
+    }
+    if (typeof subj.id === 'string' && subj.id) {
       byId.set(subj.id, subj);
     }
-    if (subj && typeof subj.code === 'string') {
-      byCode.set(subj.code, subj);
+    if (typeof subj.code === 'string' && subj.code) {
+      if (typeof subj.campusCode === 'string' && subj.campusCode.trim()) {
+        byCampusAndCode.set(`${subj.campusCode.trim()}::${subj.code}`, subj);
+      }
+      if (!byCode.has(subj.code)) {
+        byCode.set(subj.code, subj);
+      }
     }
   }
 
   const resolvedMap = new Map();
+  const matchedSubjectsMap = new Map();
   const missingCourses = [];
 
   for (const entry of parsed.c) {
@@ -423,6 +563,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
 
     const rawKey = typeof entry[0] === 'string' ? entry[0].trim() : '';
     const rawSec = typeof entry[1] === 'string' ? entry[1].trim() : '';
+    const entryCampusCode = sanitizeCampusCode(entry[2]);
     if (!rawKey || !rawSec) {
       missingCourses.push({
         subjectKey: rawKey || '(ไม่ระบุ)',
@@ -432,7 +573,10 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
       continue;
     }
 
-    const subject = byId.get(rawKey) || byCode.get(rawKey);
+    const subject =
+      byId.get(rawKey) ||
+      (entryCampusCode ? byCampusAndCode.get(`${entryCampusCode}::${rawKey}`) : undefined) ||
+      byCode.get(rawKey);
     if (!subject) {
       missingCourses.push({
         subjectKey: rawKey,
@@ -456,6 +600,9 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
     const enrolled = normalizeCourse(buildEnrolledCourseFromCatalog(subject, matchedSection));
     if (enrolled) {
       resolvedMap.set(enrolled.subjectId, enrolled);
+      if (typeof subject.id === 'string' && subject.id) {
+        matchedSubjectsMap.set(subject.id, subject);
+      }
     }
   }
 
@@ -484,6 +631,7 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
       version: parsed.v,
       planName,
       courses,
+      matchedSubjects: Array.from(matchedSubjectsMap.values()),
       missingCourses,
       stats: getPlanStats({ courses }),
     },
@@ -492,34 +640,50 @@ export function decodePlanFromUrl(urlOrSearch, catalogSubjects = MOCK_SUBJECTS) 
 }
 
 /**
- * Decodes a shared plan URL against `subjects`, and if any courses are missing,
- * loads remaining campuses in the active semester from `manifest` via `loadCampusCatalog`
- * and re-decodes against the combined catalog.
+ * Decodes a shared plan URL against `subjects`, targeted-lazy-loading referenced
+ * campuses from `manifest` first, then falling back to remaining campuses for
+ * legacy `v: 1` links without `campusCode`.
  *
  * @param {string} [urlOrSearch]
  * @param {{
  *   subjects?: object[],
  *   manifest?: object|null,
  *   semesterId?: string,
+ *   activeCampusCode?: string,
  *   loadCampusCatalog?: (filePath: string) => Promise<{ subjects?: object[] }>
  * }} [options]
  */
 export async function decodePlanFromUrlWithManifest(
   urlOrSearch,
-  { subjects = [], manifest = null, semesterId = '2569-2', loadCampusCatalog } = {}
+  {
+    subjects = [],
+    manifest = null,
+    semesterId = '2569-2',
+    activeCampusCode = '',
+    loadCampusCatalog,
+  } = {}
 ) {
+  const inspected = inspectShareUrl(urlOrSearch);
+  if (!inspected.hasShareParam || !inspected.ok) {
+    return {
+      hasShareParam: inspected.hasShareParam,
+      ok: false,
+      data: null,
+      error: inspected.error,
+    };
+  }
+
   const initialResult = decodePlanFromUrl(urlOrSearch, subjects);
-  if (!initialResult.hasShareParam) {
+  const initialMissingCount = initialResult.data?.missingCourses?.length ?? 0;
+  if (initialResult.ok && initialMissingCount === 0) {
     return initialResult;
   }
 
-  const hasMissingCourses =
-    (initialResult.data?.missingCourses?.length ?? 0) > 0 ||
-    (!initialResult.ok &&
-      typeof initialResult.error === 'string' &&
-      initialResult.error.includes('ไม่พบรายวิชาที่ตรงกับข้อมูลในระบบ'));
-
-  if (!hasMissingCourses || !manifest || !Array.isArray(manifest.semesters) || typeof loadCampusCatalog !== 'function') {
+  if (
+    !manifest ||
+    !Array.isArray(manifest.semesters) ||
+    typeof loadCampusCatalog !== 'function'
+  ) {
     return initialResult;
   }
 
@@ -532,13 +696,11 @@ export async function decodePlanFromUrlWithManifest(
     return initialResult;
   }
 
-  const settled = await Promise.allSettled(
-    activeSem.campuses.map((campus) => loadCampusCatalog(campus?.file))
-  );
-
   const combinedById = new Map();
   const addSubject = (subj, fallbackKey) => {
-    if (!subj || typeof subj !== 'object') return;
+    if (!subj || typeof subj !== 'object') {
+      return;
+    }
     const key = typeof subj.id === 'string' && subj.id ? subj.id : fallbackKey;
     if (!combinedById.has(key)) {
       combinedById.set(key, subj);
@@ -549,14 +711,73 @@ export async function decodePlanFromUrlWithManifest(
     subjects.forEach((subj, idx) => addSubject(subj, `initial-${idx}`));
   }
 
-  settled.forEach((entry, cIdx) => {
-    if (entry.status !== 'fulfilled' || !Array.isArray(entry.value?.subjects)) {
+  const attemptedCodes = new Set();
+  if (activeCampusCode && Array.isArray(subjects) && subjects.length > 0) {
+    attemptedCodes.add(activeCampusCode);
+  }
+
+  let hadNetworkError = false;
+  let currentResult = initialResult;
+
+  const loadCampusesBatch = async (campusEntries, batchTag) => {
+    if (!campusEntries.length) {
       return;
     }
-    entry.value.subjects.forEach((subj, sIdx) => addSubject(subj, `campus-${cIdx}-${sIdx}`));
-  });
+    campusEntries.forEach((campus) => {
+      if (campus?.code) {
+        attemptedCodes.add(campus.code);
+      }
+    });
 
-  return decodePlanFromUrl(urlOrSearch, Array.from(combinedById.values()));
+    const settled = await Promise.allSettled(
+      campusEntries.map((campus) => loadCampusCatalog(campus?.file))
+    );
+
+    settled.forEach((entry, cIdx) => {
+      if (entry.status !== 'fulfilled') {
+        hadNetworkError = true;
+        return;
+      }
+      if (!Array.isArray(entry.value?.subjects)) {
+        return;
+      }
+      entry.value.subjects.forEach((subj, sIdx) =>
+        addSubject(subj, `${batchTag}-${cIdx}-${sIdx}`)
+      );
+    });
+
+    currentResult = decodePlanFromUrl(urlOrSearch, Array.from(combinedById.values()));
+  };
+
+  // Phase 1: Targeted lazy-load only campuses explicitly referenced in payload tuples
+  if (inspected.campusCodes.length > 0) {
+    const hintedSet = new Set(inspected.campusCodes);
+    const targetedCampuses = activeSem.campuses.filter(
+      (campus) => campus?.code && hintedSet.has(campus.code) && !attemptedCodes.has(campus.code)
+    );
+    await loadCampusesBatch(targetedCampuses, 'hint');
+    if (currentResult.ok && (currentResult.data?.missingCourses?.length ?? 0) === 0) {
+      return currentResult;
+    }
+  }
+
+  // Phase 2: Fallback for legacy v:1 links (without campusCode) or unresolved courses
+  const remainingCampuses = activeSem.campuses.filter(
+    (campus) => !campus?.code || !attemptedCodes.has(campus.code)
+  );
+  await loadCampusesBatch(remainingCampuses, 'fallback');
+
+  if (hadNetworkError && !currentResult.ok) {
+    return {
+      hasShareParam: true,
+      ok: false,
+      data: null,
+      error: 'ไม่สามารถโหลดข้อมูลรายวิชาข้ามวิทยาเขตได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่',
+      retryable: true,
+    };
+  }
+
+  return currentResult;
 }
 
 /**
