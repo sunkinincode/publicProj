@@ -881,7 +881,7 @@ export function PlanShareSlot({
               className={`part4-subtab${activeTab === 'json' ? ' is-active' : ''}`}
               onClick={() => handleSelectTab('json')}
             >
-              สำรองไฟล์และแชร์แผนการเรียน
+              แชร์ &amp; สำรอง
             </button>
           </div>
 
