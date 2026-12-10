@@ -74,6 +74,7 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
+  const [part4OpenRequest, setPart4OpenRequest] = useState(null);
   const hydratedCampusFilesRef = useRef(new Set());
 
   const [planState, setPlanState] = useState(loadInitialPlanState);
@@ -358,6 +359,14 @@ export default function App() {
     setReloadTick((n) => n + 1);
   }, []);
 
+  const handleOpenPart4Share = useCallback(() => {
+    setPart4OpenRequest((prev) => ({
+      nonce: Math.max(Date.now(), (prev?.nonce || 0) + 1),
+      tab: 'json',
+      backupSubTab: 'share',
+    }));
+  }, []);
+
   const handleRemoveCourse = useCallback(
     (subjectId) => {
       setEnrolledCourses((prev) => prev.filter((item) => item.subjectId !== subjectId));
@@ -415,6 +424,7 @@ export default function App() {
         plans={planState.plans}
         onSelectPlan={handleSelectPlan}
         enrolledCourses={enrolledCourses}
+        onOpenShare={handleOpenPart4Share}
         planActionsSlot={
           <PlanShareSlot
             enrolledCourses={enrolledCourses}
@@ -423,6 +433,7 @@ export default function App() {
             onSyncPlansState={handleSyncPlansState}
             showQuickTabs={false}
             triggerLabel="จัดการแผน"
+            externalOpenRequest={part4OpenRequest}
             subjects={timetableSubjects}
             manifest={manifest}
             semesterId={semesterId}

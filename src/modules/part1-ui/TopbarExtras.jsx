@@ -141,6 +141,7 @@ export function FigmaTopbar({
   onSelectPlan,
   enrolledCourses = [],
   planActionsSlot = null,
+  onOpenShare = null,
 }) {
   const {
     theme,
@@ -207,8 +208,8 @@ export function FigmaTopbar({
         <button
           type="button"
           className="m1-btn-secondary"
-          onClick={openShareModal}
-          aria-expanded={isShareModalOpen}
+          onClick={onOpenShare || openShareModal}
+          aria-expanded={onOpenShare ? undefined : isShareModalOpen}
           aria-haspopup="dialog"
           title="แชร์ตารางเรียนเป็นลิงก์หรือ QR Code"
         >

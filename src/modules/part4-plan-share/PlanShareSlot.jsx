@@ -178,6 +178,7 @@ export function PlanShareSlot({
   onSyncPlansState = null,
   showQuickTabs = true,
   triggerLabel = 'จัดการแผน A/B/C',
+  externalOpenRequest = null,
   subjects = [],
   manifest = null,
   semesterId = '2569-2',
@@ -263,6 +264,25 @@ export function PlanShareSlot({
 
   const [feedback, setFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+  const lastOpenNonceRef = useRef(0);
+
+  useEffect(() => {
+    const nonce = externalOpenRequest?.nonce;
+    if (!nonce || nonce === lastOpenNonceRef.current) {
+      return;
+    }
+    lastOpenNonceRef.current = nonce;
+    setIsOpen(true);
+    if (externalOpenRequest.tab) {
+      setActiveTab(externalOpenRequest.tab);
+    }
+    if (externalOpenRequest.backupSubTab) {
+      setBackupSubTab(externalOpenRequest.backupSubTab);
+    }
+    setSharePlanId(activePlanId);
+    setFeedback('');
+    setActionError('');
+  }, [externalOpenRequest, activePlanId]);
 
   useEffect(() => {
     setSharePlanId(activePlanId);
