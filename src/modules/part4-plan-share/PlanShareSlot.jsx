@@ -304,6 +304,11 @@ export function PlanShareSlot({
     };
   }, [isOpen, editingPlanId]);
 
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const popoverModeRef = useRef(popoverMode);
+  popoverModeRef.current = popoverMode;
+
   useEffect(() => {
     const nonce = externalOpenRequest?.nonce;
     if (!nonce || nonce === lastOpenNonceRef.current) {
@@ -312,7 +317,7 @@ export function PlanShareSlot({
     lastOpenNonceRef.current = nonce;
     const requestedMode = externalOpenRequest.mode === 'share' ? 'share' : 'manage';
     if (splitShareMode && requestedMode === 'share') {
-      if (isOpen && popoverMode === 'share') {
+      if (isOpenRef.current && popoverModeRef.current === 'share') {
         setIsOpen(false);
         return;
       }
@@ -336,7 +341,7 @@ export function PlanShareSlot({
     }
     setFeedback('');
     setActionError('');
-  }, [externalOpenRequest, splitShareMode, isOpen, popoverMode]);
+  }, [externalOpenRequest, splitShareMode]);
 
   useEffect(() => {
     setSharePlanId(activePlanId);
@@ -453,14 +458,22 @@ export function PlanShareSlot({
   const defaultShareBaseUrl = useMemo(() => getDefaultShareBaseUrl(), []);
   const effectiveShareBaseUrl = isLocalDev ? shareBaseUrl : defaultShareBaseUrl;
 
+  const isShareQrVisible =
+    isOpen &&
+    backupSubTab === 'share' &&
+    (activeTab === 'json' || (splitShareMode && popoverMode === 'share'));
+
   const shareResult = useMemo(
-    () => encodePlanToUrl(plans[sharePlanId], { baseUrl: effectiveShareBaseUrl }),
-    [plans, sharePlanId, effectiveShareBaseUrl]
+    () =>
+      isShareQrVisible
+        ? encodePlanToUrl(plans[sharePlanId], { baseUrl: effectiveShareBaseUrl })
+        : { ok: false, url: '', error: null },
+    [isShareQrVisible, plans, sharePlanId, effectiveShareBaseUrl]
   );
 
   const qrResult = useMemo(
-    () => (shareResult.ok ? generateQrPathData(shareResult.url, { margin: 4 }) : null),
-    [shareResult]
+    () => (isShareQrVisible && shareResult.ok ? generateQrPathData(shareResult.url, { margin: 4 }) : null),
+    [isShareQrVisible, shareResult]
   );
 
   const diffResult = useMemo(
@@ -876,8 +889,30 @@ export function PlanShareSlot({
     setFeedback(`บันทึกแผนที่เพื่อนแชร์ลงแผน ${receiverTargetId} (${result.courseCount} วิชา) แล้ว`);
   }
 
+  const DEFAULT_PLAN_SHORT_SUBTITLES = {
+    A: 'แผนหลัก',
+    B: 'สำรอง 1',
+    C: 'สำรอง 2',
+  };
+
   function getPlanLabel(id) {
     return plans[id]?.name || `แผน ${id}`;
+  }
+
+  function getPlanCardTitle(plan) {
+    if (!plan) return '';
+    if (plan.name === DEFAULT_PLAN_NAMES[plan.id]) {
+      return DEFAULT_PLAN_SHORT_SUBTITLES[plan.id] || plan.name;
+    }
+    return plan.name;
+  }
+
+  function getCompactPlanLabel(id) {
+    const name = plans[id]?.name;
+    if (!name || name === DEFAULT_PLAN_NAMES[id]) {
+      return `แผน ${id}`;
+    }
+    return name;
   }
 
   function handleDiffBaseChange(nextId) {
@@ -1013,7 +1048,7 @@ export function PlanShareSlot({
                     <div className="part4-plan-row-top">
                       <div className="part4-plan-row-title-group">
                         <span className="part4-plan-slot-badge">แผน {plan.id}</span>
-                        <span className="part4-plan-row-title">{plan.name}</span>
+                        <span className="part4-plan-row-title">{getPlanCardTitle(plan)}</span>
                       </div>
                       <span className="part4-plan-row-meta">
                         <span>{plan.stats.courseCount} วิชา</span>
@@ -1185,7 +1220,7 @@ export function PlanShareSlot({
                         >
                           {planIds.map((id) => (
                             <option key={id} value={id}>
-                              {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                              {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                             </option>
                           ))}
                         </select>
@@ -1205,7 +1240,7 @@ export function PlanShareSlot({
                             .filter((id) => id !== sourcePlanId)
                             .map((id) => (
                               <option key={id} value={id}>
-                                {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                                {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                               </option>
                             ))}
                         </select>
@@ -1316,18 +1351,20 @@ export function PlanShareSlot({
 
               {diffSubTab === 'self' && (
                 <>
-                  <div className="part4-diff-toolbar">
-                    <button
-                      type="button"
-                      className={`part4-diff-toggle${hideUnchanged ? ' is-active' : ''}`}
-                      aria-pressed={hideUnchanged}
-                      onClick={() => setHideUnchanged((prev) => !prev)}
-                    >
-                      {hideUnchanged
-                        ? `แสดงวิชาที่เหมือนกัน (${diffResult.unchanged.length})`
-                        : `ซ่อนวิชาที่เหมือนกัน (${diffResult.unchanged.length})`}
-                    </button>
-                  </div>
+                  {diffResult.unchanged.length > 0 && (
+                    <div className="part4-diff-toolbar">
+                      <button
+                        type="button"
+                        className={`part4-diff-toggle${hideUnchanged ? ' is-active' : ''}`}
+                        aria-pressed={hideUnchanged}
+                        onClick={() => setHideUnchanged((prev) => !prev)}
+                      >
+                        {hideUnchanged
+                          ? `แสดงวิชาที่เหมือนกัน (${diffResult.unchanged.length})`
+                          : `ซ่อนวิชาที่เหมือนกัน (${diffResult.unchanged.length})`}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="part4-diff-headers">
                     <div className="part4-diff-col-header">
@@ -1339,7 +1376,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            {getPlanLabel(id)}
+                            {getCompactPlanLabel(id)}
                           </option>
                         ))}
                       </select>
@@ -1358,7 +1395,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            {getPlanLabel(id)}
+                            {getCompactPlanLabel(id)}
                           </option>
                         ))}
                       </select>
@@ -1377,71 +1414,50 @@ export function PlanShareSlot({
                     ) : (
                       visibleDiffRows.map((row) => (
                         <div key={row.subjectId} className="part4-diff-pair-row">
-                          {row.leftCourse ? (
-                            <div
-                              className={`part4-diff-card ${
-                                row.status === 'only-left'
-                                  ? 'is-only-left'
-                                  : row.status === 'changed-sec'
-                                    ? 'is-changed-sec'
-                                    : 'is-same'
-                              }`}
-                            >
-                              <div className="part4-diff-card-top">
-                                <span className="part4-diff-code">{row.leftCourse.code}</span>
-                                <span
-                                  className={`part4-diff-sec-pill${
-                                    row.status === 'changed-sec' ? ' is-highlight' : ''
-                                  }`}
-                                >
-                                  {row.status === 'changed-sec'
-                                    ? `Sec ${row.leftCourse.sec} vs Sec ${row.rightCourse.sec}`
-                                    : `Sec ${row.leftCourse.sec}`}
-                                </span>
+                          {[
+                            {
+                              key: 'left',
+                              course: row.leftCourse,
+                              sideOnlyStatus: 'only-left',
+                            },
+                            {
+                              key: 'right',
+                              course: row.rightCourse,
+                              sideOnlyStatus: 'only-right',
+                            },
+                          ].map(({ key, course, sideOnlyStatus }) => {
+                            if (!course) {
+                              return (
+                                <div key={key} className="part4-diff-placeholder" aria-hidden="true">
+                                  —
+                                </div>
+                              );
+                            }
+                            const statusClass =
+                              row.status === sideOnlyStatus
+                                ? `is-${sideOnlyStatus}`
+                                : row.status === 'changed-sec'
+                                  ? 'is-changed-sec'
+                                  : 'is-same';
+                            return (
+                              <div key={key} className={`part4-diff-card ${statusClass}`}>
+                                <div className="part4-diff-card-top">
+                                  <span className="part4-diff-code">{course.code}</span>
+                                  <span
+                                    className={`part4-diff-sec-pill${
+                                      row.status === 'changed-sec' ? ' is-highlight' : ''
+                                    }`}
+                                  >
+                                    Sec {course.sec}
+                                  </span>
+                                </div>
+                                <div className="part4-diff-card-name">{course.nameTh}</div>
+                                <div className="part4-diff-card-meta">
+                                  {course.creditNum} นก. · {formatSlotHint(course)}
+                                </div>
                               </div>
-                              <div className="part4-diff-card-name">{row.leftCourse.nameTh}</div>
-                              <div className="part4-diff-card-meta">
-                                {row.leftCourse.creditNum} นก. · {formatSlotHint(row.leftCourse)}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="part4-diff-placeholder" aria-hidden="true">
-                              —
-                            </div>
-                          )}
-
-                          {row.rightCourse ? (
-                            <div
-                              className={`part4-diff-card ${
-                                row.status === 'only-right'
-                                  ? 'is-only-right'
-                                  : row.status === 'changed-sec'
-                                    ? 'is-changed-sec'
-                                    : 'is-same'
-                              }`}
-                            >
-                              <div className="part4-diff-card-top">
-                                <span className="part4-diff-code">{row.rightCourse.code}</span>
-                                <span
-                                  className={`part4-diff-sec-pill${
-                                    row.status === 'changed-sec' ? ' is-highlight' : ''
-                                  }`}
-                                >
-                                  {row.status === 'changed-sec'
-                                    ? `Sec ${row.rightCourse.sec} vs Sec ${row.leftCourse.sec}`
-                                    : `Sec ${row.rightCourse.sec}`}
-                                </span>
-                              </div>
-                              <div className="part4-diff-card-name">{row.rightCourse.nameTh}</div>
-                              <div className="part4-diff-card-meta">
-                                {row.rightCourse.creditNum} นก. · {formatSlotHint(row.rightCourse)}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="part4-diff-placeholder" aria-hidden="true">
-                              —
-                            </div>
-                          )}
+                            );
+                          })}
                         </div>
                       ))
                     )}
@@ -1464,7 +1480,7 @@ export function PlanShareSlot({
                     >
                       {planIds.map((id) => (
                         <option key={id} value={id}>
-                          {getPlanLabel(id)} ({plans[id].courses.length})
+                          {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                         </option>
                       ))}
                     </select>
@@ -1674,7 +1690,7 @@ export function PlanShareSlot({
               {backupSubTab === 'share' && (
                 <div className="part4-json-card">
                   <div className="part4-share-header">
-                    <div className="part4-section-label">แชร์แผนให้เพื่อน (ลิงก์ &amp; QR Code)</div>
+                    <div className="part4-section-label">แชร์แผนให้เพื่อน</div>
                     <select
                       className="part4-select part4-share-plan-select"
                       value={sharePlanId}
@@ -1686,7 +1702,7 @@ export function PlanShareSlot({
                     >
                       {planIds.map((id) => (
                         <option key={id} value={id}>
-                          {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                          {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                         </option>
                       ))}
                     </select>
@@ -1869,7 +1885,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                            {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                           </option>
                         ))}
                       </select>
@@ -1894,7 +1910,7 @@ export function PlanShareSlot({
                       >
                         {planIds.map((id) => (
                           <option key={id} value={id}>
-                            ลง{getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                            ลง{getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                           </option>
                         ))}
                       </select>
@@ -2069,7 +2085,7 @@ export function PlanShareSlot({
                   >
                     {planIds.map((id) => (
                       <option key={id} value={id}>
-                        {getPlanLabel(id)} ({plans[id].courses.length} วิชา)
+                        {getCompactPlanLabel(id)} ({plans[id].courses.length} วิชา)
                       </option>
                     ))}
                   </select>

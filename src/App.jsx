@@ -278,23 +278,21 @@ export default function App() {
       });
     }
     setPlanState((prev) => {
-      const nextA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
-      const nextB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
-      const nextC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
-      const unchanged =
-        prev.activePlan === nextSynced.activePlan &&
-        getCoursesSignature(prev.plans.A) === getCoursesSignature(nextA) &&
-        getCoursesSignature(prev.plans.B) === getCoursesSignature(nextB) &&
-        getCoursesSignature(prev.plans.C) === getCoursesSignature(nextC);
-      if (unchanged) {
+      const rawA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
+      const rawB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
+      const rawC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
+      const sameA = getCoursesSignature(prev.plans.A) === getCoursesSignature(rawA);
+      const sameB = getCoursesSignature(prev.plans.B) === getCoursesSignature(rawB);
+      const sameC = getCoursesSignature(prev.plans.C) === getCoursesSignature(rawC);
+      if (prev.activePlan === nextSynced.activePlan && sameA && sameB && sameC) {
         return prev;
       }
       return {
         activePlan: nextSynced.activePlan,
         plans: {
-          A: nextA,
-          B: nextB,
-          C: nextC,
+          A: sameA ? prev.plans.A : rawA,
+          B: sameB ? prev.plans.B : rawB,
+          C: sameC ? prev.plans.C : rawC,
         },
       };
     });
