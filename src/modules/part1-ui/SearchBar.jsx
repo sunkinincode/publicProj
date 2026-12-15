@@ -80,10 +80,17 @@ export function SearchBar({
   enrolledCourses = [],
   onOpenAutoScheduler,
 }) {
-  const { theme, openManualAddModal, openCourseDetail } = usePart1Theme();
+  const {
+    theme,
+    searchQuery,
+    setSearchQuery,
+    detailSubject,
+    openManualAddModal,
+    openCourseDetail,
+  } = usePart1Theme();
   const isDark = theme === 'dark';
 
-  const [query, setQuery] = useState('');
+  const query = searchQuery;
   const [isOpen, setIsOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(MAX_DROPDOWN_ITEMS);
   const deferredQuery = useDeferredValue(query);
@@ -96,11 +103,13 @@ export function SearchBar({
   useEffect(() => {
     if (!isOpen) return undefined;
     function handleMouseDown(event) {
+      if (detailSubject) return;
       if (wrapRef.current && !wrapRef.current.contains(event.target)) {
         setIsOpen(false);
       }
     }
     function handleKeyDown(event) {
+      if (detailSubject) return;
       if (event.key === 'Escape') {
         setIsOpen(false);
       }
@@ -111,7 +120,7 @@ export function SearchBar({
       document.removeEventListener('mousedown', handleMouseDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, detailSubject]);
 
   const semesterOptions = manifest?.semesters || [];
   const activeSemester = useMemo(
@@ -201,7 +210,7 @@ export function SearchBar({
             value={query}
             onFocus={() => setIsOpen(true)}
             onChange={(e) => {
-              setQuery(e.target.value);
+              setSearchQuery(e.target.value);
               setIsOpen(true);
             }}
             placeholder="พิมพ์รหัสวิชา หรือชื่อวิชาที่ต้องการเพิ่ม (เช่น 322-102, Calculus)..."
@@ -215,7 +224,7 @@ export function SearchBar({
               className="m1-search-clear-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                setQuery('');
+                setSearchQuery('');
               }}
               aria-label="ล้างคำค้นหา"
             >
@@ -247,9 +256,18 @@ export function SearchBar({
                 : `${filteredSubjects.length.toLocaleString()} รายการ`}
               )
             </span>
-            <span className="m1-search-dropdown-hint">
-              คลิกที่รายวิชาเพื่อดูรายละเอียดแต่ละ Sec วัน-เวลา ห้องเรียน และอาจารย์ผู้สอน
-            </span>
+            <div className="m1-search-dropdown-head-right">
+              <span className="m1-search-dropdown-hint">
+                คลิกที่รายวิชาเพื่อดูรายละเอียดแต่ละ Sec วัน-เวลา ห้องเรียน และอาจารย์ผู้สอน
+              </span>
+              <button
+                type="button"
+                className="m1-dropdown-close-btn"
+                onClick={() => setIsOpen(false)}
+              >
+                ปิด
+              </button>
+            </div>
           </div>
 
           {loadError ? (
@@ -281,10 +299,7 @@ export function SearchBar({
                     key={subject.id}
                     type="button"
                     className={`m1-dropdown-row is-clickable${selectedSec ? ' is-enrolled' : ''}`}
-                    onClick={() => {
-                      setIsOpen(false);
-                      openCourseDetail(subject);
-                    }}
+                    onClick={() => openCourseDetail(subject)}
                   >
                     <div className="m1-dropdown-row-main">
                       <div className="m1-dropdown-row-top">
@@ -372,10 +387,16 @@ export function MobileSearchView({
   enrolledCourses = [],
   onOpenAutoScheduler,
 }) {
-  const { theme, openManualAddModal, openCourseDetail } = usePart1Theme();
+  const {
+    theme,
+    searchQuery,
+    setSearchQuery,
+    openManualAddModal,
+    openCourseDetail,
+  } = usePart1Theme();
   const isDark = theme === 'dark';
 
-  const [query, setQuery] = useState('');
+  const query = searchQuery;
   const [visibleCount, setVisibleCount] = useState(MOBILE_VISIBLE_STEP);
   const deferredQuery = useDeferredValue(query);
 
@@ -463,13 +484,24 @@ export function MobileSearchView({
           aria-hidden="true"
         />
         <input
-          type="search"
+          type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="พิมพ์รหัสวิชา หรือชื่อวิชา..."
           className="m1-wide-search-input"
           aria-label="ค้นหารายวิชา"
+          autoComplete="off"
         />
+        {query && (
+          <button
+            type="button"
+            className="m1-search-clear-btn"
+            onClick={() => setSearchQuery('')}
+            aria-label="ล้างคำค้นหา"
+          >
+            ×
+          </button>
+        )}
       </div>
 
       <button
