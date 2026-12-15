@@ -13,8 +13,6 @@ import {
 } from './modules/part1-ui/ThemePanelSlot';
 import { usePart1Theme } from './modules/part1-ui/usePart1Theme';
 import {
-  FIGMA_DEMO_COLORS_LIGHT,
-  FIGMA_DEMO_ENROLLED,
   FIGMA_DEMO_SUBJECTS,
   decodeScheduleShareHash,
 } from './modules/part1-ui/sampleCourses';
@@ -62,7 +60,7 @@ function loadInitialPlanState() {
 }
 
 export default function App() {
-  const { mobileTab, setCourseColorsBulk } = usePart1Theme();
+  const { mobileTab } = usePart1Theme();
 
   const [manifest, setManifest] = useState(null);
   const [semesterId, setSemesterId] = useState('2569-2');
@@ -369,11 +367,6 @@ export default function App() {
     setEnrolledCourses([]);
   }, [setEnrolledCourses]);
 
-  const handleLoadSampleCourses = useCallback(() => {
-    setCourseColorsBulk(FIGMA_DEMO_COLORS_LIGHT);
-    setEnrolledCourses(FIGMA_DEMO_ENROLLED);
-  }, [setCourseColorsBulk, setEnrolledCourses]);
-
   const handleAddManualCourse = useCallback(
     (course) => {
       if (!course) return;
@@ -461,7 +454,6 @@ export default function App() {
           onToggleCourseSec={handleToggleCourseSec}
           onRemoveCourse={handleRemoveCourse}
           onClearSchedule={handleClearSchedule}
-          onLoadSampleCourses={handleLoadSampleCourses}
         />
       </main>
 
@@ -469,11 +461,11 @@ export default function App() {
       <main className="m1-mobile-main">
         {mobileTab === 'timetable' && (
           <MobileTimetableView
+            subjects={timetableSubjects}
             enrolledCourses={enrolledCourses}
             activePlan={activePlan}
             onSelectPlan={handleSelectPlan}
             onClearSchedule={handleClearSchedule}
-            onLoadSampleCourses={handleLoadSampleCourses}
           />
         )}
 

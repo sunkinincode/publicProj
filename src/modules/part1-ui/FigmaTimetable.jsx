@@ -14,6 +14,8 @@ import { formatThaiShortDate } from './sampleCourses';
 import { usePart1Theme } from './usePart1Theme';
 import iconTrashLight from './assets/icon-trash-light.svg';
 import iconTrashDark from './assets/icon-trash-dark.svg';
+import iconCloseLight from './assets/icon-close-light.svg';
+import iconCloseDark from './assets/icon-close-dark.svg';
 
 const WEEKDAYS = [
   { day: 0, label: 'จันทร์', fullName: 'วันจันทร์', tab: 'จ', short: 'จ.', lightStripe: '#c99318', darkStripe: '#c79c3e' },
@@ -47,6 +49,30 @@ function savePassedPrereqs(codes) {
   }
 }
 
+let cachedPassedCodes = loadPassedPrereqs();
+const passedCodeListeners = new Set();
+
+function confirmPassedPrereqCode(reqCode) {
+  if (!reqCode || cachedPassedCodes.includes(reqCode)) return;
+  cachedPassedCodes = [...cachedPassedCodes, reqCode];
+  savePassedPrereqs(cachedPassedCodes);
+  passedCodeListeners.forEach((listener) => listener(cachedPassedCodes));
+}
+
+function usePassedPrereqs() {
+  const [passedCodes, setPassedCodes] = useState(cachedPassedCodes);
+
+  useEffect(() => {
+    setPassedCodes(cachedPassedCodes);
+    passedCodeListeners.add(setPassedCodes);
+    return () => {
+      passedCodeListeners.delete(setPassedCodes);
+    };
+  }, []);
+
+  return [passedCodes, confirmPassedPrereqCode];
+}
+
 function formatHourLabel(hour) {
   return `${String(hour).padStart(2, '0')}:00`;
 }
@@ -61,6 +87,59 @@ function formatGapDuration(mins) {
   const hrs = mins / 60;
   if (Number.isInteger(hrs)) return `${hrs} ชม.`;
   return `${hrs.toFixed(1)} ชม.`;
+}
+
+function TimetableAlertsList({
+  classClashes,
+  examClashes,
+  restrictedCourses,
+  prereqWarnings,
+  onConfirmPassedPrereq,
+}) {
+  return (
+    <div className="m1-alerts-stack" role="list" aria-label="รายการแจ้งเตือน">
+      {classClashes.map((clash) => (
+        <div key={clash.id} className="m1-alert-row is-danger" role="listitem">
+          <span className="m1-alert-tag">เวลาเรียนชน</span>
+          <span className="m1-alert-copy">
+            วัน{clash.dayName}: {clash.courseA.code} (Sec {clash.courseA.sec} · {clash.timeA}) ชนกับ{' '}
+            {clash.courseB.code} (Sec {clash.courseB.sec} · {clash.timeB})
+          </span>
+        </div>
+      ))}
+      {examClashes.map((clash) => (
+        <div key={clash.id} className="m1-alert-row is-danger" role="listitem">
+          <span className="m1-alert-tag">วันสอบชน</span>
+          <span className="m1-alert-copy">
+            {clash.typeLabel}: {clash.courseA.code} ชนกับ {clash.courseB.code} ({clash.dateKey})
+          </span>
+        </div>
+      ))}
+      {prereqWarnings.map((pw) => (
+        <div key={pw.id} className="m1-alert-row is-warning" role="listitem">
+          <span className="m1-alert-tag">บังคับก่อน</span>
+          <span className="m1-alert-copy">{pw.message}</span>
+          {pw.type === 'unverified' && (
+            <button
+              type="button"
+              className="m1-alert-action-btn"
+              onClick={() => onConfirmPassedPrereq?.(pw.reqCode)}
+            >
+              ยืนยันผ่านแล้ว
+            </button>
+          )}
+        </div>
+      ))}
+      {restrictedCourses.map((rc) => (
+        <div key={rc.subjectId} className="m1-alert-row is-warning" role="listitem">
+          <span className="m1-alert-tag">เฉพาะกลุ่ม</span>
+          <span className="m1-alert-copy">
+            {rc.code} {rc.nameTh} (Sec {rc.sec}): {rc.group}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -78,7 +157,6 @@ export function FigmaTimetable({
   onToggleCourseSec,
   onRemoveCourse,
   onClearSchedule,
-  onLoadSampleCourses,
 }) {
   const {
     theme,
@@ -93,14 +171,12 @@ export function FigmaTimetable({
   const isDark = theme === 'dark';
   const courses = Array.isArray(enrolledCourses) ? enrolledCourses : [];
 
-  const [passedCodes, setPassedCodes] = useState(loadPassedPrereqs);
+  const [passedCodes, confirmPassedCode] = usePassedPrereqs();
+  const [isAlertsOpen, setIsAlertsOpen] = useState(false);
+  const alertsHeaderRef = useRef(null);
   const [justLanded, setJustLanded] = useState(null);
   const landedTimerRef = useRef(null);
   const wasDraggingRef = useRef(false);
-
-  useEffect(() => {
-    savePassedPrereqs(passedCodes);
-  }, [passedCodes]);
 
   useEffect(() => {
     return () => {
@@ -209,18 +285,50 @@ export function FigmaTimetable({
     [courses]
   );
 
-  const hasClashes = classClashes.length > 0 || examClashes.length > 0;
-  const hasWarnings = restrictedCourses.length > 0 || prereqWarnings.length > 0;
+  const clashCount = classClashes.length + examClashes.length;
+  const warningCount = restrictedCourses.length + prereqWarnings.length;
+  const totalAlertCount = clashCount + warningCount;
+  const hasClashes = clashCount > 0;
+  const hasWarnings = warningCount > 0;
+
+  useEffect(() => {
+    if (totalAlertCount === 0 && isAlertsOpen) {
+      setIsAlertsOpen(false);
+    }
+  }, [totalAlertCount, isAlertsOpen]);
+
+  useEffect(() => {
+    if (!isAlertsOpen) return undefined;
+    function onPointerDown(e) {
+      if (alertsHeaderRef.current && !alertsHeaderRef.current.contains(e.target)) {
+        setIsAlertsOpen(false);
+      }
+    }
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        setIsAlertsOpen(false);
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isAlertsOpen]);
 
   let statusPillClass = 'is-neutral';
   let statusPillText = 'ยังไม่มีรายวิชา';
   if (courses.length > 0) {
-    if (hasClashes) {
+    if (hasClashes && hasWarnings) {
       statusPillClass = 'is-danger';
-      statusPillText = `พบเวลา/สอบชน (${classClashes.length + examClashes.length})`;
+      statusPillText = `พบเวลา/สอบชน (${clashCount}) · เตือน (${warningCount})`;
+    } else if (hasClashes) {
+      statusPillClass = 'is-danger';
+      statusPillText = `พบเวลา/สอบชน (${clashCount})`;
     } else if (hasWarnings) {
       statusPillClass = 'is-warn';
-      statusPillText = `ตรวจสิทธิ์ Sec / บังคับก่อน (${restrictedCourses.length + prereqWarnings.length})`;
+      statusPillText = `ตรวจสิทธิ์ Sec / บังคับก่อน (${warningCount})`;
     } else {
       statusPillClass = 'is-success';
       statusPillText = 'ไม่พบเวลาชน · สิทธิ์ Sec ครบ';
@@ -235,8 +343,8 @@ export function FigmaTimetable({
 
   return (
     <section className="m1-hero-card" aria-label="ตารางเรียน">
-      {/* Summary Header */}
-      <div className="m1-hero-header">
+      {/* Summary Header + Floating Alerts Popover */}
+      <div className="m1-hero-header" ref={alertsHeaderRef}>
         <div className="m1-hero-title-group">
           <h2 className="m1-hero-title">
             แผน {activePlan} · ตารางเรียน {semesterLabel}
@@ -245,9 +353,25 @@ export function FigmaTimetable({
           <span className="m1-hero-credits">
             รวม {creditSummary.totalCredits} หน่วยกิต · {courses.length} วิชา
           </span>
-          <span className={`m1-hero-status-pill ${statusPillClass}`}>
-            {statusPillText}
-          </span>
+          {totalAlertCount > 0 ? (
+            <button
+              type="button"
+              className={`m1-hero-status-pill ${statusPillClass} is-clickable${isAlertsOpen ? ' is-open' : ''}`}
+              aria-expanded={isAlertsOpen}
+              aria-haspopup="dialog"
+              onClick={() => setIsAlertsOpen((prev) => !prev)}
+              title="คลิกเพื่อดูรายการแจ้งเตือนทั้งหมด"
+            >
+              <span>{statusPillText}</span>
+              <span className="m1-status-caret" aria-hidden="true">
+                {isAlertsOpen ? '▴' : '▾'}
+              </span>
+            </button>
+          ) : (
+            <span className={`m1-hero-status-pill ${statusPillClass}`}>
+              {statusPillText}
+            </span>
+          )}
         </div>
 
         <div className="m1-hero-actions">
@@ -277,57 +401,51 @@ export function FigmaTimetable({
             <span>ล้างตาราง</span>
           </button>
         </div>
-      </div>
 
-      {/* แถบแจ้งเตือนจาก Part 3 (แสดงเมื่อมีเวลาชน/สอบชน/จำกัดกลุ่ม/วิชาบังคับก่อน) */}
-      {(hasClashes || hasWarnings) && (
-        <div className="m1-alerts-stack" role="status" aria-live="polite">
-          {classClashes.map((clash) => (
-            <div key={clash.id} className="m1-alert-row is-danger">
-              <span className="m1-alert-tag">เวลาเรียนชน</span>
-              <span>
-                วัน{clash.dayName}: {clash.courseA.code} (Sec {clash.courseA.sec} · {clash.timeA}) ชนกับ{' '}
-                {clash.courseB.code} (Sec {clash.courseB.sec} · {clash.timeB})
-              </span>
+        {isAlertsOpen && totalAlertCount > 0 && (
+          <div
+            className="m1-alerts-popover"
+            role="dialog"
+            aria-label="รายการแจ้งเตือนตารางเรียน"
+          >
+            <div className="m1-alerts-popover-head">
+              <div className="m1-alerts-popover-title-wrap">
+                <span className="m1-alerts-popover-title">
+                  รายการแจ้งเตือน ({totalAlertCount})
+                </span>
+                <span className="m1-alerts-popover-summary">
+                  {clashCount > 0 ? `ชน ${clashCount}` : ''}
+                  {clashCount > 0 && warningCount > 0 ? ' · ' : ''}
+                  {warningCount > 0 ? `ตรวจสิทธิ์/บังคับก่อน ${warningCount}` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="m1-icon-close-btn m1-alerts-close-btn"
+                onClick={() => setIsAlertsOpen(false)}
+                aria-label="ปิดรายการแจ้งเตือน"
+              >
+                <img
+                  src={isDark ? iconCloseDark : iconCloseLight}
+                  alt=""
+                  width={16}
+                  height={16}
+                  aria-hidden="true"
+                />
+              </button>
             </div>
-          ))}
-          {examClashes.map((clash) => (
-            <div key={clash.id} className="m1-alert-row is-danger">
-              <span className="m1-alert-tag">วันสอบชน</span>
-              <span>
-                {clash.typeLabel}: {clash.courseA.code} ชนกับ {clash.courseB.code} ({clash.dateKey})
-              </span>
+            <div className="m1-alerts-popover-body">
+              <TimetableAlertsList
+                classClashes={classClashes}
+                examClashes={examClashes}
+                restrictedCourses={restrictedCourses}
+                prereqWarnings={prereqWarnings}
+                onConfirmPassedPrereq={confirmPassedCode}
+              />
             </div>
-          ))}
-          {restrictedCourses.map((rc) => (
-            <div key={rc.subjectId} className="m1-alert-row is-warning">
-              <span className="m1-alert-tag">เฉพาะกลุ่ม</span>
-              <span>
-                {rc.code} {rc.nameTh} (Sec {rc.sec}): {rc.group}
-              </span>
-            </div>
-          ))}
-          {prereqWarnings.map((pw) => (
-            <div key={pw.id} className="m1-alert-row is-warning">
-              <span className="m1-alert-tag">บังคับก่อน</span>
-              <span className="m1-alert-copy">{pw.message}</span>
-              {pw.type === 'unverified' && (
-                <button
-                  type="button"
-                  className="m1-alert-action-btn"
-                  onClick={() =>
-                    setPassedCodes((prev) =>
-                      prev.includes(pw.reqCode) ? prev : [...prev, pw.reqCode]
-                    )
-                  }
-                >
-                  ยืนยันผ่านแล้ว
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* Time Ruler Header */}
       <div className="m1-time-ruler">
@@ -437,7 +555,6 @@ export function FigmaTimetable({
                     const rawWidthPct = ((slot.end - slot.start) / totalMin) * 100;
                     const widthPct = Math.min(100 - leftPct, Math.max(6, rawWidthPct));
 
-                    const isClash = clashingSlotKeys.has(key);
                     const isRestricted = course.section?.isRestrictedGroup === true;
                     const hasPrereqWarn = prereqWarningSubjectIds.has(course.subjectId);
                     const isDraggingThis =
@@ -462,14 +579,10 @@ export function FigmaTimetable({
                       left: `calc(${leftPct}% + 2px)`,
                       width: `calc(${widthPct}% - 4px)`,
                       ...laneStyle,
-                      ...(!isClash
-                        ? {
-                            '--m1-card-accent': palette.accent,
-                            '--m1-card-bg': palette.bg,
-                            '--m1-card-border': palette.border,
-                            '--m1-card-code': palette.code,
-                          }
-                        : {}),
+                      '--m1-card-accent': palette.accent,
+                      '--m1-card-bg': palette.bg,
+                      '--m1-card-border': palette.border,
+                      '--m1-card-code': palette.code,
                     };
 
                     return (
@@ -479,8 +592,7 @@ export function FigmaTimetable({
                         style={cardStyle}
                         className={[
                           'm1-course-card',
-                          isClash ? 'is-clash' : '',
-                          !isClash && (isRestricted || hasPrereqWarn) ? 'is-warning' : '',
+                          isRestricted || hasPrereqWarn ? 'is-warning' : '',
                           isSelectedForColor ? 'is-color-selected' : '',
                           isDraggingThis ? 'is-dragging-source' : '',
                           isJustLanded ? 'is-just-landed' : '',
@@ -532,21 +644,14 @@ export function FigmaTimetable({
           })}
         </div>
 
-        {/* Empty State Prompt (ไม่บังเส้นกรอบตาราง และมีปุ่มลองใส่ชุดวิชาตัวอย่าง) */}
+        {/* Empty State Prompt (ไม่บังเส้นกรอบตาราง และแนะนำการค้นหารายวิชา) */}
         {courses.length === 0 && (
           <div className="m1-empty-overlay">
             <div className="m1-empty-banner">
               <div className="m1-empty-copy">
                 <strong>ยังไม่ได้เพิ่มรายวิชาลงในแผน {activePlan}</strong>
-                <span>พิมพ์รหัสหรือชื่อวิชาในช่องค้นหาด้านบน หรือ</span>
+                <span>ค้นหารายวิชาเพื่อเพิ่มวิชา</span>
               </div>
-              <button
-                type="button"
-                className="m1-btn-primary m1-btn-sm-flat"
-                onClick={onLoadSampleCourses}
-              >
-                ลองใส่ชุดวิชาตัวอย่าง (5 วิชา)
-              </button>
             </div>
           </div>
         )}
@@ -634,11 +739,11 @@ export function FigmaTimetable({
  * หน้าตารางเรียนสำหรับมือถือ (ตรงตาม 01 Mobile รายวัน และ 01b Mobile สัปดาห์ ใน Figma)
  */
 export function MobileTimetableView({
+  subjects = [],
   enrolledCourses = [],
   activePlan = 'A',
   onSelectPlan,
   onClearSchedule,
-  onLoadSampleCourses,
 }) {
   const {
     theme,
@@ -655,10 +760,19 @@ export function MobileTimetableView({
   const isDark = theme === 'dark';
   const courses = Array.isArray(enrolledCourses) ? enrolledCourses : [];
 
+  const [passedCodes, confirmPassedCode] = usePassedPrereqs();
+  const [isMobileAlertsOpen, setIsMobileAlertsOpen] = useState(false);
+
   const creditSummary = useMemo(() => getCreditSummary(courses), [courses]);
   const { clashingSlotKeys, classClashes } = useMemo(
     () => detectClassClashes(courses),
     [courses]
+  );
+  const examClashes = useMemo(() => detectExamClashes(courses), [courses]);
+  const restrictedCourses = useMemo(() => getRestrictedCourses(courses), [courses]);
+  const { warnings: prereqWarnings } = useMemo(
+    () => detectPrerequisiteWarnings(courses, subjects, passedCodes),
+    [courses, subjects, passedCodes]
   );
 
   // รายการคาบเรียน + ช่วงว่างในวันทีเลือก (โหมดรายวัน)
@@ -715,7 +829,27 @@ export function MobileTimetableView({
 
   const activeDayObj = WEEKDAYS[mobileDay] || WEEKDAYS[0];
   const activeDayStripe = isDark ? activeDayObj.darkStripe : activeDayObj.lightStripe;
-  const hasClash = classClashes.length > 0;
+  const clashCount = classClashes.length + examClashes.length;
+  const warningCount = restrictedCourses.length + prereqWarnings.length;
+  const totalAlertCount = clashCount + warningCount;
+  const hasClash = clashCount > 0;
+
+  useEffect(() => {
+    if (totalAlertCount === 0 && isMobileAlertsOpen) {
+      setIsMobileAlertsOpen(false);
+    }
+  }, [totalAlertCount, isMobileAlertsOpen]);
+
+  useEffect(() => {
+    if (!isMobileAlertsOpen) return undefined;
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        setIsMobileAlertsOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobileAlertsOpen]);
 
   return (
     <section className="m1-mobile-timetable" aria-label="ตารางเรียนมือถือ">
@@ -753,9 +887,24 @@ export function MobileTimetableView({
             </select>
           </label>
 
-          <span className={`m1-mobile-credit-badge${hasClash ? ' is-danger' : ''}`}>
-            {creditSummary.totalCredits} นก. · {hasClash ? 'ชน' : 'ไม่ชน'}
-          </span>
+          {totalAlertCount > 0 ? (
+            <button
+              type="button"
+              className={`m1-mobile-credit-badge is-clickable ${hasClash ? 'is-danger' : 'is-warn'}`}
+              aria-expanded={isMobileAlertsOpen}
+              aria-haspopup="dialog"
+              onClick={() => setIsMobileAlertsOpen(true)}
+            >
+              <span>
+                {creditSummary.totalCredits} นก. · {hasClash ? `ชน (${clashCount})` : `เตือน (${warningCount})`}
+              </span>
+              <span className="m1-status-caret" aria-hidden="true">▾</span>
+            </button>
+          ) : (
+            <span className="m1-mobile-credit-badge">
+              {creditSummary.totalCredits} นก. · ไม่ชน
+            </span>
+          )}
         </div>
       </div>
 
@@ -814,14 +963,8 @@ export function MobileTimetableView({
 
             {courses.length === 0 ? (
               <div className="m1-mobile-empty-box">
-                <p>ยังไม่มีรายวิชาในแผน {activePlan}</p>
-                <button
-                  type="button"
-                  className="m1-btn-primary m1-btn-sm-flat"
-                  onClick={onLoadSampleCourses}
-                >
-                  ลองใส่ชุดวิชาตัวอย่าง (5 วิชา)
-                </button>
+                <p className="m1-mobile-empty-title">ยังไม่มีรายวิชาในแผน {activePlan}</p>
+                <p className="m1-mobile-empty-hint">ค้นหารายวิชาเพื่อเพิ่มวิชา</p>
               </div>
             ) : dailyTimeline.length === 0 ? (
               <div className="m1-mobile-gap-card">
@@ -844,7 +987,7 @@ export function MobileTimetableView({
                     );
                   }
 
-                  const { course, slot, isClash } = item;
+                  const { course, slot } = item;
                   const hex = courseColors[course.code] || getDefaultCourseColor(course.code, theme);
                   const palette = deriveCourseCardPalette(hex, theme);
 
@@ -852,17 +995,13 @@ export function MobileTimetableView({
                     <button
                       key={item.key}
                       type="button"
-                      className={`m1-mobile-course-item${isClash ? ' is-clash' : ''}`}
-                      style={
-                        !isClash
-                          ? {
-                              backgroundColor: palette.bg,
-                              borderColor: palette.border,
-                              '--m1-card-accent': palette.accent,
-                              '--m1-card-code': palette.code,
-                            }
-                          : undefined
-                      }
+                      className="m1-mobile-course-item"
+                      style={{
+                        backgroundColor: palette.bg,
+                        borderColor: palette.border,
+                        '--m1-card-accent': palette.accent,
+                        '--m1-card-code': palette.code,
+                      }}
                       onClick={() => openColorPopover(course.code)}
                     >
                       <span className="m1-mobile-item-bar" aria-hidden="true" />
@@ -970,7 +1109,7 @@ export function MobileTimetableView({
 
                     return (
                       <div key={d.day} className="m1-weekly-lane">
-                        {laidOutBlocks.map(({ key, course, slot, isClash, laneIndex, laneCount }) => {
+                        {laidOutBlocks.map(({ key, course, slot, laneIndex, laneCount }) => {
                           const topPx = ((slot.start - MOBILE_START_HOUR * 60) / 60) * MOBILE_HOUR_PX + 2;
                           const heightPx = Math.max(
                             34,
@@ -987,20 +1126,16 @@ export function MobileTimetableView({
                             <button
                               key={key}
                               type="button"
-                              className={`m1-weekly-card${isClash ? ' is-clash' : ''}`}
+                              className="m1-weekly-card"
                               style={{
                                 top: `${topPx}px`,
                                 height: `${heightPx}px`,
                                 left: `calc(${leftPct}% + 2px)`,
                                 width: `calc(${widthPct}% - 4px)`,
-                                ...(!isClash
-                                  ? {
-                                      backgroundColor: palette.bg,
-                                      borderColor: palette.border,
-                                      '--m1-card-accent': palette.accent,
-                                      '--m1-card-code': palette.code,
-                                    }
-                                  : {}),
+                                backgroundColor: palette.bg,
+                                borderColor: palette.border,
+                                '--m1-card-accent': palette.accent,
+                                '--m1-card-code': palette.code,
                               }}
                               onClick={() => openColorPopover(course.code)}
                             >
@@ -1026,7 +1161,11 @@ export function MobileTimetableView({
           </div>
 
           <div className="m1-mobile-weekly-footer">
-            <span className="m1-mobile-weekly-hint">แตะวิชาเพื่อดูรายละเอียด / เปลี่ยนสี</span>
+            <span className="m1-mobile-weekly-hint">
+              {courses.length === 0
+                ? 'ค้นหารายวิชาเพื่อเพิ่มวิชา'
+                : 'แตะวิชาเพื่อดูรายละเอียด / เปลี่ยนสี'}
+            </span>
             <button
               type="button"
               className="m1-link-btn is-sm"
@@ -1034,6 +1173,62 @@ export function MobileTimetableView({
             >
               ตารางสอบ ({courses.length}) ›
             </button>
+          </div>
+        </div>
+      )}
+
+      {isMobileAlertsOpen && totalAlertCount > 0 && (
+        <div
+          className="m1-alerts-sheet-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsMobileAlertsOpen(false);
+            }
+          }}
+        >
+          <div
+            className="m1-alerts-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="รายการแจ้งเตือนตารางเรียน"
+          >
+            <div className="m1-sheet-drag-handle" aria-hidden="true" />
+            <div className="m1-alerts-popover-head">
+              <div className="m1-alerts-popover-title-wrap">
+                <span className="m1-alerts-popover-title">
+                  รายการแจ้งเตือน ({totalAlertCount})
+                </span>
+                <span className="m1-alerts-popover-summary">
+                  {clashCount > 0 ? `ชน ${clashCount}` : ''}
+                  {clashCount > 0 && warningCount > 0 ? ' · ' : ''}
+                  {warningCount > 0 ? `ตรวจสิทธิ์/บังคับก่อน ${warningCount}` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="m1-icon-close-btn m1-alerts-close-btn"
+                onClick={() => setIsMobileAlertsOpen(false)}
+                aria-label="ปิดรายการแจ้งเตือน"
+              >
+                <img
+                  src={isDark ? iconCloseDark : iconCloseLight}
+                  alt=""
+                  width={16}
+                  height={16}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+            <div className="m1-alerts-popover-body">
+              <TimetableAlertsList
+                classClashes={classClashes}
+                examClashes={examClashes}
+                restrictedCourses={restrictedCourses}
+                prereqWarnings={prereqWarnings}
+                onConfirmPassedPrereq={confirmPassedCode}
+              />
+            </div>
           </div>
         </div>
       )}

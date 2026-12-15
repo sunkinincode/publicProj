@@ -33,6 +33,7 @@ function createDefaultStoreState() {
     mobileTab: 'timetable',
     mobileTimetableView: 'daily',
     mobileDay: 0,
+    searchQuery: '',
   };
 }
 
@@ -416,6 +417,13 @@ const actions = {
     setState((prev) => ({
       ...prev,
       detailSubject: null,
+    }));
+  },
+
+  setSearchQuery(value) {
+    setState((prev) => ({
+      ...prev,
+      searchQuery: typeof value === 'string' ? value : '',
     }));
   },
 

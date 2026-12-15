@@ -170,29 +170,13 @@ export function resolveSwatchHexForTheme(storedHex, theme = 'light') {
   return normalizeHex(storedHex) || (theme === 'dark' ? '#5b92c4' : '#2d74b8');
 }
 
-const FIGMA_PRESET_BY_CODE = {
-  '001-131': 1, // sage
-  '895-001': 2, // violet
-  '322-102': 0, // blue
-  '240-204': 3, // terracotta
-  '003-001': 4, // ochre
-};
+export const DEFAULT_COURSE_SWATCH = COURSE_COLOR_SWATCHES[0];
 
 /**
- * คืนสีเริ่มต้นของแต่ละรหัสวิชาแบบสม่ำเสมอ (Deterministic)
+ * คืนสีเริ่มต้นเดียวกันสำหรับทุกวิชา (PSU Blue) และปรับเปลี่ยนเฉพาะเมื่อผู้ใช้ตั้งค่าเอง
  */
-export function getDefaultCourseColor(courseCode, theme = 'light') {
-  const code = String(courseCode || '000');
-  if (Object.prototype.hasOwnProperty.call(FIGMA_PRESET_BY_CODE, code)) {
-    const swatch = COURSE_COLOR_SWATCHES[FIGMA_PRESET_BY_CODE[code]];
-    return theme === 'dark' ? swatch.darkHex : swatch.lightHex;
-  }
-  let hash = 0;
-  for (let i = 0; i < code.length; i += 1) {
-    hash = (hash * 31 + code.charCodeAt(i)) >>> 0;
-  }
-  const swatch = COURSE_COLOR_SWATCHES[hash % COURSE_COLOR_SWATCHES.length];
-  return theme === 'dark' ? swatch.darkHex : swatch.lightHex;
+export function getDefaultCourseColor(_courseCode, theme = 'light') {
+  return theme === 'dark' ? DEFAULT_COURSE_SWATCH.darkHex : DEFAULT_COURSE_SWATCH.lightHex;
 }
 
 /**
