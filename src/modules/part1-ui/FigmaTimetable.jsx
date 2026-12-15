@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   assignDayLanes,
+  computeVisibleGridConfig,
   detectClassClashes,
   detectExamClashes,
   detectPrerequisiteWarnings,
@@ -17,16 +18,18 @@ import iconTrashDark from './assets/icon-trash-dark.svg';
 import iconCloseLight from './assets/icon-close-light.svg';
 import iconCloseDark from './assets/icon-close-dark.svg';
 
-const WEEKDAYS = [
+const ALL_DAYS_META = [
   { day: 0, label: 'จันทร์', fullName: 'วันจันทร์', tab: 'จ', short: 'จ.', lightStripe: '#c99318', darkStripe: '#c79c3e' },
   { day: 1, label: 'อังคาร', fullName: 'วันอังคาร', tab: 'อ', short: 'อ.', lightStripe: '#c75882', darkStripe: '#c2708f' },
   { day: 2, label: 'พุธ', fullName: 'วันพุธ', tab: 'พ', short: 'พ.', lightStripe: '#2f8f60', darkStripe: '#529b74' },
   { day: 3, label: 'พฤหัส', fullName: 'วันพฤหัสบดี', tab: 'พฤ', short: 'พฤ.', lightStripe: '#ce6a32', darkStripe: '#c87e52' },
   { day: 4, label: 'ศุกร์', fullName: 'วันศุกร์', tab: 'ศ', short: 'ศ.', lightStripe: '#2d74b8', darkStripe: '#5b92c4' },
+  { day: 5, label: 'เสาร์', fullName: 'วันเสาร์', tab: 'ส', short: 'ส.', lightStripe: '#7c4dff', darkStripe: '#9b7bff' },
+  { day: 6, label: 'อาทิตย์', fullName: 'วันอาทิตย์', tab: 'อา', short: 'อา.', lightStripe: '#c93b4b', darkStripe: '#d96b77' },
 ];
 
-const DESKTOP_START_HOUR = 8;
-const MOBILE_START_HOUR = 8;
+const DAY_META_BY_ID = Object.fromEntries(ALL_DAYS_META.map((d) => [d.day, d]));
+
 const MOBILE_HOUR_PX = 48;
 const PASSED_PREREQS_KEY = 'psu-timetable-passed-prereqs';
 
@@ -251,31 +254,18 @@ export function FigmaTimetable({
     [switchedSubject, switchedCourse, courses]
   );
 
-  // คำนวณช่วงเวลาสูงสุดบนไม้บรรทัด (ค่าเริ่มต้น 08:00–20:00 ให้ตรง Figma และขยายอัตโนมัติถ้ามีวิชาเย็น)
-  const { endHour, hoursList, startMin, totalMin } = useMemo(() => {
-    let maxEnd = 20 * 60;
-    courses.forEach((course) => {
-      (course.section?.slots || []).forEach((slot) => {
-        if (typeof slot.end === 'number' && slot.end > maxEnd) {
-          maxEnd = slot.end;
-        }
-      });
-    });
-    alternativeSections.forEach((alt) => {
-      (alt.section?.slots || []).forEach((slot) => {
-        if (typeof slot.end === 'number' && slot.end > maxEnd) {
-          maxEnd = slot.end;
-        }
-      });
-    });
-
-    const computedEndHour = Math.min(22, Math.max(20, Math.ceil(maxEnd / 60)));
-    const count = computedEndHour - DESKTOP_START_HOUR;
-    const hours = Array.from({ length: count }, (_, idx) => DESKTOP_START_HOUR + idx);
+  // คำนวณวัน (จ.–ศ. และขยาย ส./อา. อัตโนมัติ) และช่วงเวลา (ค่าเริ่มต้น 08:00–20:00 ขยายอัตโนมัติ)
+  const { visibleDays, hoursList, startMin, totalMin } = useMemo(() => {
+    const config = computeVisibleGridConfig(courses, alternativeSections);
+    const startHour = config.visibleHours[0];
+    const lastHour = config.visibleHours[config.visibleHours.length - 1];
+    const computedEndHour = Math.max(20, lastHour + 1);
+    const count = computedEndHour - startHour;
+    const hours = Array.from({ length: count }, (_, idx) => startHour + idx);
     return {
-      endHour: computedEndHour,
+      visibleDays: config.visibleDays.map((d) => DAY_META_BY_ID[d.id]).filter(Boolean),
       hoursList: hours,
-      startMin: DESKTOP_START_HOUR * 60,
+      startMin: startHour * 60,
       totalMin: count * 60,
     };
   }, [courses, alternativeSections]);
@@ -464,10 +454,10 @@ export function FigmaTimetable({
         </div>
       </div>
 
-      {/* 5 Day Swimlanes (จันทร์ - ศุกร์) */}
+      {/* Day Swimlanes (จันทร์–ศุกร์ และขยาย ส.–อา. อัตโนมัติเมื่อมีวิชา) */}
       <div className="m1-swimlanes-wrap">
         <div className="m1-swimlanes">
-          {WEEKDAYS.map((dayObj) => {
+          {visibleDays.map((dayObj) => {
             const rawBlocks = [];
             const dayCourseIds = new Set();
 
@@ -810,8 +800,10 @@ export function MobileTimetableView({
     return items;
   }, [courses, mobileDay, clashingSlotKeys]);
 
-  // ชั่วโมงสำหรับโหมดสัปดาห์ (08:00–18:00 เป็นหลัก หรือขยายอัตโนมัติ)
-  const weeklyHours = useMemo(() => {
+  // วันและชั่วโมงสำหรับมือถือ (ขยาย ส.–อา. และคาบเช้ากว่า 08:00 อัตโนมัติ)
+  const { mobileDayObjs, weeklyHours, mobileStartMin } = useMemo(() => {
+    const config = computeVisibleGridConfig(courses);
+    const startHour = config.visibleHours[0];
     let maxHour = 18;
     courses.forEach((c) => {
       (c.section?.slots || []).forEach((s) => {
@@ -821,18 +813,26 @@ export function MobileTimetableView({
       });
     });
     const endHour = Math.min(22, Math.max(18, maxHour));
-    return Array.from(
-      { length: endHour - MOBILE_START_HOUR + 1 },
-      (_, idx) => MOBILE_START_HOUR + idx
-    );
+    return {
+      mobileDayObjs: config.visibleDays.map((d) => DAY_META_BY_ID[d.id]).filter(Boolean),
+      weeklyHours: Array.from(
+        { length: endHour - startHour + 1 },
+        (_, idx) => startHour + idx
+      ),
+      mobileStartMin: startHour * 60,
+    };
   }, [courses]);
 
-  const activeDayObj = WEEKDAYS[mobileDay] || WEEKDAYS[0];
+  const activeDayObj = mobileDayObjs.find((d) => d.day === mobileDay) || mobileDayObjs[0];
   const activeDayStripe = isDark ? activeDayObj.darkStripe : activeDayObj.lightStripe;
   const clashCount = classClashes.length + examClashes.length;
   const warningCount = restrictedCourses.length + prereqWarnings.length;
   const totalAlertCount = clashCount + warningCount;
   const hasClash = clashCount > 0;
+  const mobileGridColStyle =
+    mobileDayObjs.length > 5
+      ? { gridTemplateColumns: `repeat(${mobileDayObjs.length}, minmax(0, 1fr))` }
+      : undefined;
 
   useEffect(() => {
     if (totalAlertCount === 0 && isMobileAlertsOpen) {
@@ -911,8 +911,13 @@ export function MobileTimetableView({
       {/* โหมดรายวัน (01 Mobile) */}
       {mobileTimetableView === 'daily' ? (
         <>
-          <div className="m1-mobile-day-tabs" role="tablist" aria-label="เลือกวัน">
-            {WEEKDAYS.map((d) => {
+          <div
+            className="m1-mobile-day-tabs"
+            role="tablist"
+            aria-label="เลือกวัน"
+            style={mobileGridColStyle}
+          >
+            {mobileDayObjs.map((d) => {
               const isSelected = d.day === mobileDay;
               return (
                 <button
@@ -1059,8 +1064,8 @@ export function MobileTimetableView({
             <div className="m1-weekly-scroll-inner">
               <div className="m1-weekly-col-headers">
                 <span className="m1-weekly-corner">เวลา</span>
-                <div className="m1-weekly-day-pills">
-                  {WEEKDAYS.map((d) => (
+                <div className="m1-weekly-day-pills" style={mobileGridColStyle}>
+                  {mobileDayObjs.map((d) => (
                     <div key={d.day} className="m1-weekly-day-pill">
                       <span
                         className="m1-weekly-day-top"
@@ -1089,9 +1094,9 @@ export function MobileTimetableView({
                   </div>
                 ))}
 
-                {/* 5 คอลัมน์ จ.–ศ. */}
-                <div className="m1-weekly-columns">
-                  {WEEKDAYS.map((d) => {
+                {/* คอลัมน์รายวัน (จ.–ศ. หรือขยาย ส.–อา. อัตโนมัติ) */}
+                <div className="m1-weekly-columns" style={mobileGridColStyle}>
+                  {mobileDayObjs.map((d) => {
                     const dayBlocks = [];
                     courses.forEach((course) => {
                       (course.section?.slots || []).forEach((slot, slotIdx) => {
@@ -1110,7 +1115,7 @@ export function MobileTimetableView({
                     return (
                       <div key={d.day} className="m1-weekly-lane">
                         {laidOutBlocks.map(({ key, course, slot, laneIndex, laneCount }) => {
-                          const topPx = ((slot.start - MOBILE_START_HOUR * 60) / 60) * MOBILE_HOUR_PX + 2;
+                          const topPx = ((slot.start - mobileStartMin) / 60) * MOBILE_HOUR_PX + 2;
                           const heightPx = Math.max(
                             34,
                             ((slot.end - slot.start) / 60) * MOBILE_HOUR_PX - 4

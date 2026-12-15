@@ -10,7 +10,7 @@ import {
   EXAM_ALARM_OPTIONS,
   generateIcsContent,
 } from './icsGenerator';
-import { exportTimetablePng, PNG_PRESETS } from './pngExporter';
+import { exportExamSchedulePng, exportTimetablePng, PNG_PRESETS } from './pngExporter';
 import sampleIcsRaw from './sample-schedule.ics?raw';
 import './exportSlot.css';
 
@@ -19,6 +19,11 @@ const PRESET_LIST = [
   PNG_PRESETS['ipad-landscape'],
   PNG_PRESETS['ipad-portrait'],
   PNG_PRESETS.mobile,
+];
+
+const PNG_KIND_OPTIONS = [
+  { id: 'schedule', label: 'ตารางเรียน' },
+  { id: 'exam', label: 'ตารางสอบ' },
 ];
 
 const PNG_THEME_OPTIONS = [
@@ -44,6 +49,7 @@ function ExportPanelContent({
   const isDark = theme === 'dark';
   const hasCustomBg = Boolean(bgImage?.url) || bgPreset !== 'default';
 
+  const [pngKind, setPngKind] = useState('schedule'); // 'schedule' | 'exam'
   const [pngThemeMode, setPngThemeMode] = useState('auto'); // 'auto' | 'light' | 'dark'
   const [includeBg, setIncludeBg] = useState(true);
   const [semesterStart, setSemesterStart] = useState(DEFAULT_SEMESTER_START);
@@ -123,10 +129,12 @@ function ExportPanelContent({
     setExportingPreset(presetId);
     setStatus(null);
     try {
-      const result = await exportTimetablePng(courses, {
+      const isExam = pngKind === 'exam';
+      const exporter = isExam ? exportExamSchedulePng : exportTimetablePng;
+      const result = await exporter(courses, {
         preset: presetId,
         activePlan,
-        title: `แผน ${activePlan} · ตารางเรียน ม.อ.`,
+        title: `แผน ${activePlan} · ${isExam ? 'ตารางสอบ' : 'ตารางเรียน'} ม.อ.`,
         theme: effectivePngTheme,
         bgPreset,
         bgImageUrl: bgImage?.url || null,
@@ -134,9 +142,10 @@ function ExportPanelContent({
         includeBg,
         courseColors,
       });
+      const clashSuffix = isExam && result.hasAnyClash ? ' (พบวันสอบชน)' : '';
       setStatus({
         type: 'ok',
-        text: `บันทึกรูปภาพ ${result.filename} (${result.width}×${result.height}px) แล้ว`,
+        text: `บันทึกรูปภาพ ${result.filename} (${result.width}×${result.height}px)${clashSuffix} แล้ว`,
       });
     } catch (err) {
       setStatus({
@@ -187,11 +196,36 @@ function ExportPanelContent({
 
       <div className="m5-divider" />
 
-      {/* ส่วนที่ 1: บันทึกรูปภาพตารางเรียน PNG 4 ขนาด */}
+      {/* ส่วนที่ 1: บันทึกรูปภาพตารางเรียน / ตารางสอบ PNG 4 ขนาด */}
       <div className="m5-section">
         <div className="m5-section-head">
-          <span>1. บันทึกรูปภาพตารางเรียน</span>
+          <span>
+            {pngKind === 'exam' ? '1. บันทึกรูปภาพตารางสอบ' : '1. บันทึกรูปภาพตารางเรียน'}
+          </span>
           <span className="m5-tag">PNG · 2x HD</span>
+        </div>
+
+        <div className="m5-theme-row">
+          <span className="m5-field-label">ประเภทภาพ</span>
+          <div className="m5-segmented" role="group" aria-label="เลือกประเภทภาพ PNG">
+            {PNG_KIND_OPTIONS.map((opt) => {
+              const isActive = pngKind === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`m5-seg-btn${isActive ? ' is-active' : ''}`}
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    setPngKind(opt.id);
+                    setStatus(null);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="m5-theme-row">
