@@ -19,10 +19,11 @@ import { buildExamSchedule } from '../part3-timetable/scheduleUtils.js';
 import { sanitizeFilename } from './icsGenerator.js';
 
 const DAYS_TH = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์', 'อาทิตย์'];
+const DAYS_SWIMLANE_TH = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์', 'อาทิตย์'];
 
 const DAY_STRIPE_COLORS = {
-  light: ['#c99318', '#c75882', '#2f8f60', '#ce6a32', '#2d74b8', '#7b5ea7', '#c53030'],
-  dark: ['#c79c3e', '#c2708f', '#529b74', '#c87e52', '#5b92c4', '#9a7ec4', '#d47a7a'],
+  light: ['#c99318', '#c75882', '#2f8f60', '#ce6a32', '#2d74b8', '#7c4dff', '#c93b4b'],
+  dark: ['#c79c3e', '#c2708f', '#529b74', '#c87e52', '#5b92c4', '#9b7bff', '#d96b77'],
 };
 
 export const PNG_PRESETS = {
@@ -195,6 +196,84 @@ function truncateText(ctx, text, maxWidth) {
   return trimmed ? trimmed + ellipsis : '';
 }
 
+function splitGraphemes(text) {
+  const clusters = [];
+  for (const ch of String(text ?? '')) {
+    if (/^[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]$/.test(ch) && clusters.length > 0) {
+      clusters[clusters.length - 1] += ch;
+    } else {
+      clusters.push(ch);
+    }
+  }
+  return clusters;
+}
+
+function wrapTextLines(ctx, text, maxWidth, maxLines = 2) {
+  const str = String(text ?? '').trim();
+  if (!str) return [''];
+  if (maxLines <= 1 || maxWidth <= 0 || ctx.measureText(str).width <= maxWidth) {
+    return [truncateText(ctx, str, maxWidth)];
+  }
+
+  const tokens =
+    typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter('th', { granularity: 'word' }).segment(str), (s) => s.segment)
+      : splitGraphemes(str);
+
+  const lines = [];
+  let current = '';
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!current && /^\s+$/.test(token)) continue;
+
+    const candidate = current + token;
+    if (ctx.measureText(candidate.trimEnd()).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+
+    if (lines.length >= maxLines - 1) {
+      const rest = candidate + tokens.slice(i + 1).join('');
+      lines.push(truncateText(ctx, rest.trim(), maxWidth));
+      return lines;
+    }
+
+    if (current.trim()) {
+      lines.push(current.trimEnd());
+      current = '';
+      if (/^\s+$/.test(token)) continue;
+    }
+
+    if (ctx.measureText(token.trimEnd()).width <= maxWidth) {
+      current = token;
+      continue;
+    }
+
+    const clusters = splitGraphemes(token);
+    for (let j = 0; j < clusters.length; j += 1) {
+      const ch = clusters[j];
+      if (!current && /^\s+$/.test(ch)) continue;
+      const next = current + ch;
+      if (ctx.measureText(next.trimEnd()).width <= maxWidth) {
+        current = next;
+      } else if (lines.length >= maxLines - 1) {
+        const rest = next + clusters.slice(j + 1).join('') + tokens.slice(i + 1).join('');
+        lines.push(truncateText(ctx, rest.trim(), maxWidth));
+        return lines;
+      } else {
+        if (current.trim()) lines.push(current.trimEnd());
+        current = ch;
+      }
+    }
+  }
+
+  if (current.trim()) {
+    lines.push(truncateText(ctx, current.trim(), maxWidth));
+  }
+  return lines.length > 0 ? lines.slice(0, maxLines) : [''];
+}
+
 function formatMinuteLabel(min) {
   const h = Math.floor(min / 60);
   const m = min % 60;
@@ -204,7 +283,7 @@ function formatMinuteLabel(min) {
 export function formatRoomLabel(room) {
   const cleaned = String(room ?? '').trim();
   if (!cleaned || cleaned === '-') return 'ห้อง -';
-  if (cleaned.startsWith('ห้อง')) return cleaned;
+  if (/^(ห้อง|อาคาร|online\b)/i.test(cleaned)) return cleaned;
   return `ห้อง ${cleaned}`;
 }
 
@@ -297,11 +376,11 @@ function getActiveDays(enrolledCourses) {
 }
 
 /**
- * ขยายช่วงเวลาบนแกนตารางอัตโนมัติหากมีคาบเช้ากว่า 08:00 หรือดึกกว่า 21:00
+ * ขยายช่วงเวลาบนแกนตารางอัตโนมัติหากมีคาบเช้ากว่า 08:00 หรือดึกกว่า 20:00
  */
 function getTimeBounds(enrolledCourses) {
   let startHour = 8;
-  let endHour = 21;
+  let endHour = 20;
 
   enrolledCourses.forEach((course) => {
     (course.section?.slots || []).forEach((slot) => {
@@ -375,21 +454,13 @@ function getCoursePaletteMap(enrolledCourses, courseColors = {}, theme = 'light'
   return map;
 }
 
-function drawCourseBlock(ctx, x, y, w, h, radius, palette, stripeWidth = 4) {
+function drawCourseBlock(ctx, x, y, w, h, radius, palette, lineWidth = 1.5) {
   drawRoundedRect(ctx, x, y, w, h, radius);
   ctx.fillStyle = palette.bg;
   ctx.fill();
 
-  // แถบสีด้านซ้ายตาม Figma Part 1
-  ctx.save();
   drawRoundedRect(ctx, x, y, w, h, radius);
-  ctx.clip();
-  ctx.fillStyle = palette.accent;
-  ctx.fillRect(x, y, stripeWidth, h);
-  ctx.restore();
-
-  drawRoundedRect(ctx, x, y, w, h, radius);
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = lineWidth;
   ctx.strokeStyle = palette.border;
   ctx.stroke();
 }
@@ -425,17 +496,17 @@ function drawLandscapeShell(ctx, width, height, title, summaryText, presetConfig
   ctx.fillStyle = canvasTheme.brandBg;
   ctx.fill();
   ctx.fillStyle = canvasTheme.brandText;
-  ctx.font = `700 21px ${FONT_MONO}`;
+  ctx.font = `600 21px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PSU', cardX + 68, cardY + 45);
 
   ctx.textAlign = 'left';
   ctx.fillStyle = canvasTheme.textPrimary;
-  ctx.font = `700 34px ${FONT_SANS}`;
+  ctx.font = `600 34px ${FONT_SANS}`;
   ctx.fillText(title, cardX + 124, cardY + 45);
 
-  ctx.font = `600 21px ${FONT_SANS}`;
+  ctx.font = `500 21px ${FONT_SANS}`;
   const badgeW = ctx.measureText(summaryText).width + 44;
   const badgeX = cardX + cardW - 28 - badgeW;
   drawRoundedRect(ctx, badgeX, cardY + 23, badgeW, 44, 22);
@@ -450,7 +521,7 @@ function drawLandscapeShell(ctx, width, height, title, summaryText, presetConfig
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = bgImg ? canvasTheme.textSecondary : canvasTheme.textMuted;
-  ctx.font = `500 16px ${FONT_SANS}`;
+  ctx.font = `400 16px ${FONT_SANS}`;
   const nowStr = new Date().toLocaleDateString('th-TH', {
     year: 'numeric',
     month: 'short',
@@ -487,19 +558,19 @@ function drawPortraitShell(ctx, width, height, title, subtitleText, presetConfig
   ctx.fillStyle = canvasTheme.brandBg;
   ctx.fill();
   ctx.fillStyle = canvasTheme.brandText;
-  ctx.font = `700 23px ${FONT_MONO}`;
+  ctx.font = `600 23px ${FONT_MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PSU', padX + 43, cursorY + 23);
 
   ctx.textAlign = 'left';
   ctx.fillStyle = canvasTheme.textPrimary;
-  ctx.font = `700 ${isIpadPortrait ? 40 : 44}px ${FONT_SANS}`;
+  ctx.font = `600 ${isIpadPortrait ? 40 : 44}px ${FONT_SANS}`;
   ctx.fillText(title, padX + 104, cursorY + 23);
 
   cursorY += 68;
   ctx.fillStyle = subtitleIsDanger ? canvasTheme.dangerText : canvasTheme.textSecondary;
-  ctx.font = `600 26px ${FONT_SANS}`;
+  ctx.font = `500 26px ${FONT_SANS}`;
   ctx.fillText(subtitleText, padX, cursorY);
 
   cursorY += isIpadPortrait ? 38 : 44;
@@ -508,7 +579,7 @@ function drawPortraitShell(ctx, width, height, title, subtitleText, presetConfig
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = bgImg ? canvasTheme.textSecondary : canvasTheme.textMuted;
-  ctx.font = `500 21px ${FONT_SANS}`;
+  ctx.font = `400 21px ${FONT_SANS}`;
   ctx.fillText(`PSU Class Schedule · ${presetConfig.footerTag}`, width / 2, height - 34);
 
   return { padX, cursorY, isIpadPortrait, footerReserve: 70 };
@@ -535,7 +606,7 @@ function drawLandscapeExtraCardsBox(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = canvasTheme.textSecondary;
-  ctx.font = `700 18px ${FONT_SANS}`;
+  ctx.font = `500 18px ${FONT_SANS}`;
   ctx.fillText(headingText, boxX + 16, boxY + 12);
 
   const hasOverflow = coursesList.length > 4;
@@ -555,7 +626,7 @@ function drawLandscapeExtraCardsBox(
     ctx.stroke();
 
     ctx.fillStyle = canvasTheme.badgeText;
-    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.font = `500 17px ${FONT_MONO}`;
     ctx.fillText(
       truncateText(ctx, `${course.code} · Sec ${course.sec}`, itemW - 22),
       cx + 12,
@@ -563,7 +634,7 @@ function drawLandscapeExtraCardsBox(
     );
 
     ctx.fillStyle = canvasTheme.textPrimary;
-    ctx.font = `600 17px ${FONT_SANS}`;
+    ctx.font = `500 17px ${FONT_SANS}`;
     const roomInfo = course.section?.room || emptyFallbackRoom;
     const line2 = roomInfo ? `${course.nameTh || ''} (${roomInfo})` : course.nameTh || '';
     ctx.fillText(truncateText(ctx, line2, itemW - 22), cx + 12, cy + 40);
@@ -581,7 +652,7 @@ function drawLandscapeExtraCardsBox(
     ctx.stroke();
 
     ctx.fillStyle = canvasTheme.unscheduledOverflowText;
-    ctx.font = `700 17px ${FONT_SANS}`;
+    ctx.font = `500 17px ${FONT_SANS}`;
     ctx.fillText(`+ อีก ${remaining.length} วิชา`, cx + 12, cy + 11);
 
     ctx.fillStyle = canvasTheme.textPrimary;
@@ -615,7 +686,7 @@ function drawPortraitExtraListBox(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = canvasTheme.badgeText;
-  ctx.font = `700 25px ${FONT_SANS}`;
+  ctx.font = `500 25px ${FONT_SANS}`;
   ctx.fillText(headingText, boxX + 22, boxY + 18);
 
   const visible = coursesList.slice(0, 4);
@@ -628,15 +699,139 @@ function drawPortraitExtraListBox(
       ? `${course.code} (Sec ${course.sec}) · ${course.nameTh || ''} · ${roomText}`
       : `${course.code} (Sec ${course.sec}) · ${course.nameTh || ''}`;
     ctx.fillStyle = canvasTheme.textPrimary;
-    ctx.font = `500 23px ${FONT_SANS}`;
+    ctx.font = `400 23px ${FONT_SANS}`;
     ctx.fillText(truncateText(ctx, lineText, boxW - 44), boxX + 22, ly);
   });
 
   if (hasOverflow) {
     const ly = boxY + 62 + visible.length * 42;
     ctx.fillStyle = canvasTheme.badgeText;
-    ctx.font = `600 22px ${FONT_SANS}`;
+    ctx.font = `500 22px ${FONT_SANS}`;
     ctx.fillText(`+ อีก ${coursesList.length - 4} วิชา`, boxX + 22, ly);
+  }
+}
+
+function drawLandscapeUnscheduledPillRow(
+  ctx,
+  boxX,
+  boxY,
+  boxW,
+  boxH,
+  unscheduledCourses,
+  paletteMap,
+  canvasTheme
+) {
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 12);
+  ctx.fillStyle = canvasTheme.rowBg;
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = canvasTheme.gridLineSoft;
+  ctx.stroke();
+
+  const labelText = 'ออนไลน์ไม่ระบุเวลา:';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = canvasTheme.textSecondary;
+  ctx.font = `500 16px ${FONT_SANS}`;
+  const labelW = ctx.measureText(labelText).width;
+  const centerY = boxY + boxH / 2;
+  ctx.fillText(labelText, boxX + 18, centerY);
+
+  let cursorX = boxX + 18 + labelW + 14;
+  const rightLimit = boxX + boxW - 14;
+  const pillH = 38;
+  const pillY = boxY + (boxH - pillH) / 2;
+  const gap = 10;
+  const padX = 14;
+  const segGap = 8;
+
+  let drawnCount = 0;
+
+  for (let idx = 0; idx < unscheduledCourses.length; idx += 1) {
+    const course = unscheduledCourses[idx];
+    const remainingIncludingCurrent = unscheduledCourses.length - idx;
+    const remainingAfter = remainingIncludingCurrent - 1;
+
+    ctx.font = `500 14px ${FONT_SANS}`;
+    const overflowReserve =
+      remainingAfter > 0
+        ? Math.ceil(ctx.measureText(`+ อีก ${remainingAfter} วิชา`).width) + 28 + gap
+        : 0;
+
+    const palette =
+      paletteMap.get(course.subjectId || course.code || String(idx)) ||
+      deriveCourseCardPalette(getDefaultCourseColor(course.code, canvasTheme.mode), canvasTheme.mode);
+
+    const codeText = String(course.code || '');
+    const nameText = String(course.nameTh || course.nameEn || '');
+    const secText = `Sec ${course.sec}`;
+
+    ctx.font = `400 15px ${FONT_SANS}`;
+    const codeW = ctx.measureText(codeText).width;
+    ctx.font = `400 14px ${FONT_SANS}`;
+    const secW = ctx.measureText(secText).width;
+
+    const maxPillW = Math.min(460, rightLimit - cursorX - overflowReserve);
+    const fixedW = padX * 2 + codeW + segGap + secW + (nameText ? segGap : 0);
+    const availNameW = maxPillW - fixedW;
+
+    if (availNameW < 30 && (!nameText ? maxPillW < padX * 2 + codeW + segGap + secW : true)) {
+      break;
+    }
+
+    ctx.font = `500 15px ${FONT_SANS}`;
+    const nameDisplay = nameText ? truncateText(ctx, nameText, Math.max(0, availNameW)) : '';
+    const nameW = nameDisplay ? ctx.measureText(nameDisplay).width : 0;
+    const pillW = Math.ceil(padX * 2 + codeW + (nameDisplay ? segGap + nameW : 0) + segGap + secW);
+
+    if (cursorX + pillW > rightLimit - overflowReserve) {
+      break;
+    }
+
+    drawCourseBlock(ctx, cursorX, pillY, pillW, pillH, 9, palette, 1.5);
+
+    let textX = cursorX + padX;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = palette.code;
+    ctx.font = `400 15px ${FONT_SANS}`;
+    ctx.fillText(codeText, textX, centerY);
+    textX += codeW + segGap;
+
+    if (nameDisplay) {
+      ctx.fillStyle = canvasTheme.textPrimary;
+      ctx.font = `500 15px ${FONT_SANS}`;
+      ctx.fillText(nameDisplay, textX, centerY);
+      textX += nameW + segGap;
+    }
+
+    ctx.fillStyle = canvasTheme.textSecondary;
+    ctx.font = `400 14px ${FONT_SANS}`;
+    ctx.fillText(secText, textX, centerY);
+
+    cursorX += pillW + gap;
+    drawnCount += 1;
+  }
+
+  if (drawnCount < unscheduledCourses.length) {
+    const remainingCount = unscheduledCourses.length - drawnCount;
+    const overflowText = `+ อีก ${remainingCount} วิชา`;
+    ctx.font = `500 14px ${FONT_SANS}`;
+    const pillW = Math.min(Math.max(40, rightLimit - cursorX), Math.ceil(ctx.measureText(overflowText).width) + 28);
+    if (pillW >= 60) {
+      drawRoundedRect(ctx, cursorX, pillY, pillW, pillH, 9);
+      ctx.fillStyle = canvasTheme.unscheduledOverflowBg;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = canvasTheme.unscheduledOverflowBorder;
+      ctx.stroke();
+
+      ctx.fillStyle = canvasTheme.unscheduledOverflowText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, overflowText, pillW - 16), cursorX + pillW / 2, centerY);
+    }
   }
 }
 
@@ -669,104 +864,93 @@ function renderLandscapeCanvas(
     renderOpts
   );
 
-  // โซนวิชาออนไลน์ด้านล่าง (ถ้ามี)
-  const unscheduledZoneH = unscheduled.length > 0 ? 132 : 0;
+  // แถบวิชาออนไลน์ขนาดกะทัดรัดด้านล่าง (ถ้ามี)
+  const unscheduledZoneH = unscheduled.length > 0 ? 64 : 0;
 
-  const gridX = cardX + 28;
-  const gridY = cardY + headerH;
-  const gridW = cardW - 56;
-  const gridH = cardH - headerH - footerH - unscheduledZoneH - (unscheduled.length > 0 ? 16 : 0);
+  const areaX = cardX + 28;
+  const areaY = cardY + headerH;
+  const areaW = cardW - 56;
+  const areaH = cardH - headerH - footerH - unscheduledZoneH - (unscheduled.length > 0 ? 14 : 0);
 
-  const dayColW = 148;
-  const hourHeaderH = 52;
-  const trackW = gridW - dayColW;
-  const rowH = (gridH - hourHeaderH) / activeDays.length;
+  const isIpadLandscape = presetConfig.id === 'ipad-landscape';
+  const dayColW = isIpadLandscape ? 140 : 148;
+  const rulerH = 38;
+  const trackX = areaX + dayColW;
+  const trackW = areaW - dayColW;
   const hourW = trackW / timeBounds.hourCount;
 
-  // กรอบตาราง
-  drawRoundedRect(ctx, gridX, gridY, gridW, gridH, 12);
-  ctx.fillStyle = canvasTheme.gridBg;
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = canvasTheme.gridLine;
-  ctx.stroke();
-
-  ctx.save();
-  drawRoundedRect(ctx, gridX, gridY, gridW, gridH, 12);
-  ctx.clip();
-
-  ctx.fillStyle = canvasTheme.headerBg;
-  ctx.fillRect(gridX, gridY, gridW, hourHeaderH);
-
-  ctx.strokeStyle = canvasTheme.gridLine;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(gridX, gridY + hourHeaderH);
-  ctx.lineTo(gridX + gridW, gridY + hourHeaderH);
-  ctx.stroke();
-
-  ctx.fillStyle = canvasTheme.textSecondary;
-  ctx.font = `700 ${timeBounds.hourCount > 14 ? 15 : 17}px ${FONT_SANS}`;
-  ctx.textAlign = 'center';
+  // ไม้บรรทัดเวลาด้านบน (ตรงเส้นแบ่งชั่วโมงพร้อมขีด tick เหมือน Figma)
+  ctx.fillStyle = canvasTheme.textMuted;
+  ctx.font = `400 16px ${FONT_SANS}`;
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('วัน / เวลา', gridX + dayColW / 2, gridY + hourHeaderH / 2);
+  ctx.fillText('วัน / เวลา', areaX + 14, areaY + 18);
 
-  ctx.font = `700 ${timeBounds.hourCount > 14 ? 15 : 18}px ${FONT_MONO}`;
-  for (let h = 0; h < timeBounds.hourCount; h++) {
-    const colX = gridX + dayColW + h * hourW;
-    ctx.strokeStyle = canvasTheme.gridLineSoft;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(colX, gridY);
-    ctx.lineTo(colX, gridY + gridH);
-    ctx.stroke();
+  const rulerFontSize = timeBounds.hourCount > 14 ? 14 : 16;
+  ctx.font = `500 ${rulerFontSize}px ${FONT_MONO}`;
+  for (let h = 0; h <= timeBounds.hourCount; h += 1) {
+    const tickX = trackX + h * hourW;
+    const hourLabel = `${String(timeBounds.startHour + h).padStart(2, '0')}:00`;
 
-    ctx.fillStyle = canvasTheme.textSecondary;
-    ctx.fillText(
-      `${String(timeBounds.startHour + h).padStart(2, '0')}:00`,
-      colX + hourW / 2,
-      gridY + hourHeaderH / 2
-    );
-  }
-
-  // แถวรายวัน (จ.–ศ. + ส.–อา. ถ้ามี)
-  activeDays.forEach(({ dayIdx, dayName }, rowIdx) => {
-    const rowY = gridY + hourHeaderH + rowIdx * rowH;
-    const stripeColor = canvasTheme.dayStripes[dayIdx] || canvasTheme.brandBg;
-
-    ctx.fillStyle = canvasTheme.rowBg;
-    ctx.fillRect(gridX, rowY, dayColW, rowH);
-
-    // แถบสีประจำวันด้านซ้ายตาม Figma
-    ctx.fillStyle = stripeColor;
-    ctx.fillRect(gridX, rowY, 6, rowH);
-
-    if (rowIdx > 0) {
-      ctx.strokeStyle = canvasTheme.gridLineSoft;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(gridX, rowY);
-      ctx.lineTo(gridX + gridW, rowY);
-      ctx.stroke();
+    ctx.fillStyle = canvasTheme.textMuted;
+    ctx.textBaseline = 'middle';
+    if (h === 0) {
+      ctx.textAlign = 'left';
+    } else if (h === timeBounds.hourCount) {
+      ctx.textAlign = 'right';
+    } else {
+      ctx.textAlign = 'center';
     }
+    ctx.fillText(hourLabel, tickX, areaY + 14);
 
     ctx.strokeStyle = canvasTheme.gridLine;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(gridX + dayColW, rowY);
-    ctx.lineTo(gridX + dayColW, rowY + rowH);
+    ctx.moveTo(tickX, areaY + rulerH - 8);
+    ctx.lineTo(tickX, areaY + rulerH - 1);
+    ctx.stroke();
+  }
+
+  // แถวการ์ดรายวัน (Swimlanes จ.–ศ. + ส.–อา. อัตโนมัติ)
+  const lanesTopY = areaY + rulerH + 4;
+  const lanesTotalH = areaH - rulerH - 4;
+  const laneGap = activeDays.length > 5 ? 9 : 12;
+  const laneH = (lanesTotalH - laneGap * (activeDays.length - 1)) / activeDays.length;
+
+  activeDays.forEach(({ dayIdx }, rowIdx) => {
+    const laneY = lanesTopY + rowIdx * (laneH + laneGap);
+    const stripeColor = canvasTheme.dayStripes[dayIdx] || canvasTheme.brandBg;
+
+    drawRoundedRect(ctx, areaX, laneY, areaW, laneH, 14);
+    ctx.fillStyle = canvasTheme.rowBg;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = canvasTheme.gridLineSoft;
     ctx.stroke();
 
-    ctx.fillStyle = canvasTheme.textPrimary;
-    ctx.font = `700 23px ${FONT_SANS}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(dayName, gridX + dayColW / 2 + 3, rowY + rowH / 2);
+    // เส้นประแบ่งชั่วโมงด้านใน Swimlane
+    ctx.save();
+    drawRoundedRect(ctx, areaX, laneY, areaW, laneH, 14);
+    ctx.clip();
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = canvasTheme.gridLineSoft;
+    ctx.lineWidth = 1;
+    for (let h = 1; h < timeBounds.hourCount; h += 1) {
+      const guideX = trackX + h * hourW;
+      ctx.beginPath();
+      ctx.moveTo(guideX, laneY + 8);
+      ctx.lineTo(guideX, laneY + laneH - 8);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
 
     const rawSlots = [];
+    const dayCourseIds = new Set();
     enrolledCourses.forEach((course, idx) => {
       (course.section?.slots || []).forEach((slot) => {
         if (slot.day === dayIdx) {
+          dayCourseIds.add(course.subjectId || course.code || String(idx));
           rawSlots.push({
             course,
             slot,
@@ -776,105 +960,156 @@ function renderLandscapeCanvas(
       });
     });
 
+    // ป้ายวันแบบการ์ดลอยด้านซ้าย (Floating Day Pill + แถบสีวัน + จำนวนวิชา)
+    const pillPad = laneH >= 100 ? 10 : 7;
+    const pillX = areaX + pillPad;
+    const pillY = laneY + pillPad;
+    const pillW = dayColW - pillPad * 2 - 4;
+    const pillH = laneH - pillPad * 2;
+
+    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.fillStyle = canvasTheme.dayPillBg;
+    ctx.fill();
+
+    ctx.save();
+    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.clip();
+    ctx.fillStyle = stripeColor;
+    ctx.fillRect(pillX, pillY, 5, pillH);
+    ctx.restore();
+
+    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = canvasTheme.dayPillBorder;
+    ctx.stroke();
+
+    const dayLabel = DAYS_SWIMLANE_TH[dayIdx] || DAYS_TH[dayIdx];
+    const daySize = laneH >= 105 ? 21 : 18;
+    const countSize = laneH >= 105 ? 15 : 13;
+    const pillTextGap = 4;
+    const pillStackH = daySize + pillTextGap + countSize;
+    const pillCenterX = pillX + pillW / 2 + 2.5;
+    const pillTextTopY = pillY + (pillH - pillStackH) / 2;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = canvasTheme.textPrimary;
+    ctx.font = `500 ${daySize}px ${FONT_SANS}`;
+    ctx.fillText(dayLabel, pillCenterX, pillTextTopY);
+
+    ctx.fillStyle = canvasTheme.textMuted;
+    ctx.font = `400 ${countSize}px ${FONT_SANS}`;
+    ctx.fillText(`${dayCourseIds.size} วิชา`, pillCenterX, pillTextTopY + daySize + pillTextGap);
+
+    // การ์ดรายวิชา 3 ส่วนแบบ Figma (บน: รหัสวิชา · กลาง: ชื่อรายวิชาขนาดใหญ่ · ล่าง: Sec · ห้อง)
     const laidOut = layoutDayLanes(rawSlots);
+    const cardInsetY = laneH >= 105 ? 10 : 7;
+
     laidOut.forEach(({ course, slot, palette, laneIndex, laneCount }) => {
       const clampedStart = Math.max(timeBounds.startMinute, slot.start);
       const clampedEnd = Math.min(timeBounds.endMinute, slot.end);
       if (clampedEnd <= clampedStart) return;
 
       const x =
-        gridX +
-        dayColW +
+        trackX +
         ((clampedStart - timeBounds.startMinute) / timeBounds.totalMinutes) * trackW +
         3;
       const w = ((clampedEnd - clampedStart) / timeBounds.totalMinutes) * trackW - 6;
-      const laneH = (rowH - 12) / laneCount;
-      const y = rowY + 6 + laneIndex * laneH + 2;
-      const h = laneH - 4;
+      const laneInnerH = (laneH - cardInsetY * 2) / laneCount;
+      const y = laneY + cardInsetY + laneIndex * laneInnerH + (laneCount > 1 ? 2 : 0);
+      const h = laneInnerH - (laneCount > 1 ? 4 : 0);
 
-      drawCourseBlock(ctx, x, y, Math.max(w, 24), Math.max(h, 24), 10, palette);
+      drawCourseBlock(ctx, x, y, Math.max(w, 24), Math.max(h, 24), 11, palette);
 
-      const innerPadX = 12;
-      const availW = Math.max(w - innerPadX - 8, 10);
-      const timeMeta = `${slot.timeText || `${formatMinuteLabel(slot.start)}–${formatMinuteLabel(slot.end)}`} · ${course.section?.room || '-'}`;
+      const padX = w < 170 ? 9 : 13;
+      const availW = Math.max(w - padX * 2, 10);
+      const codeText = String(course.code || '');
+      const nameText = course.nameTh || course.nameEn || '';
+      const rawRoom = String(course.section?.room ?? '').trim();
+      const roomText = !rawRoom || rawRoom === '-' ? 'ห้อง -' : rawRoom;
+      const metaText = `Sec ${course.sec} · ${roomText}`;
 
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
+      if (laneCount === 1 && h >= 92) {
+        const padY = h >= 115 ? 12 : 9;
 
-      if (laneCount === 1 && h >= 108) {
+        // แถวบน: รหัสวิชาขนาดคงที่ 16px (ปกติ) เท่ากันทุกวิชา
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
         ctx.fillStyle = palette.code;
-        ctx.font = `700 21px ${FONT_MONO}`;
-        ctx.fillText(
-          truncateText(ctx, `${course.code} (Sec ${course.sec})`, availW),
-          x + innerPadX,
-          y + 12
-        );
+        ctx.font = `400 16px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, codeText, availW), x + padX, y + padY);
+
+        // แถวล่าง: Sec · ห้อง ขนาดคงที่ 15px (ปกติ) ชิดขอบล่างเท่ากันทุกวิชา
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = canvasTheme.textSecondary;
+        ctx.font = `400 15px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, metaText, availW), x + padX, y + h - padY);
+
+        // โซนกลาง: ชื่อรายวิชาขนาดคงที่ 20px (Medium) เท่ากันทุกวิชา (ตัดขึ้นสูงสุด 2 บรรทัด)
+        const nameTopY = y + padY + 16 + 6;
+        const bottomTopY = y + h - padY - 15;
+        const middleAvailH = bottomTopY - nameTopY - 4;
+        const lineGap = 4;
+        const maxNameLines = middleAvailH >= 44 ? 2 : 1;
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = canvasTheme.textPrimary;
+        ctx.font = `500 20px ${FONT_SANS}`;
+        const wrapped = wrapTextLines(ctx, nameText, availW, maxNameLines);
+        wrapped.forEach((line, idx) => {
+          ctx.fillText(line, x + padX, nameTopY + idx * (20 + lineGap));
+        });
+      } else if (laneCount === 1 && h >= 68) {
+        const padY = 8;
+
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = palette.code;
+        ctx.font = `400 14px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, codeText, availW), x + padX, y + padY);
 
         ctx.fillStyle = canvasTheme.textPrimary;
-        ctx.font = `600 21px ${FONT_SANS}`;
-        ctx.fillText(
-          truncateText(ctx, course.nameTh || course.nameEn || '', availW),
-          x + innerPadX,
-          y + 42
-        );
+        ctx.font = `500 16px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, nameText, availW), x + padX, y + padY + 14 + 3);
 
+        ctx.textBaseline = 'bottom';
         ctx.fillStyle = canvasTheme.textSecondary;
-        ctx.font = `500 17px ${FONT_MONO}`;
-        ctx.fillText(truncateText(ctx, timeMeta, availW), x + innerPadX, y + h - 29);
-      } else if (laneCount === 1 && h >= 78) {
-        ctx.fillStyle = palette.code;
-        ctx.font = `700 19px ${FONT_MONO}`;
-        ctx.fillText(
-          truncateText(ctx, `${course.code} (Sec ${course.sec})`, availW),
-          x + innerPadX,
-          y + 9
-        );
-
-        ctx.fillStyle = canvasTheme.textPrimary;
-        ctx.font = `600 19px ${FONT_SANS}`;
-        ctx.fillText(
-          truncateText(ctx, course.nameTh || course.nameEn || '', availW),
-          x + innerPadX,
-          y + 34
-        );
-
-        ctx.fillStyle = canvasTheme.textSecondary;
-        ctx.font = `500 15px ${FONT_MONO}`;
-        ctx.fillText(truncateText(ctx, timeMeta, availW), x + innerPadX, y + h - 23);
+        ctx.font = `400 13px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, metaText, availW), x + padX, y + h - padY);
       } else {
-        const line1Size = h >= 50 ? 16 : 15;
+        const compactTitle = `${codeText} · ${nameText}`;
+        const compactMeta = `Sec ${course.sec} · ${roomText}`;
+        const line1Size = 13;
+        const line2Size = 11;
+        const gap = 4;
+        const stackH = line1Size + (h >= 38 ? gap + line2Size : 0);
+        const topY = y + Math.max(4, (h - stackH) / 2);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
         ctx.fillStyle = palette.code;
-        ctx.font = `700 ${line1Size}px ${FONT_MONO}`;
-        ctx.fillText(
-          truncateText(ctx, `${course.code} · ${course.nameTh || ''}`, availW),
-          x + innerPadX,
-          y + 6
-        );
-        if (h >= 46) {
+        ctx.font = `500 ${line1Size}px ${FONT_SANS}`;
+        ctx.fillText(truncateText(ctx, compactTitle, availW), x + padX, topY);
+        if (h >= 38) {
           ctx.fillStyle = canvasTheme.textSecondary;
-          ctx.font = `500 14px ${FONT_MONO}`;
-          ctx.fillText(
-            truncateText(ctx, `Sec ${course.sec} · ${course.section?.room || '-'}`, availW),
-            x + innerPadX,
-            y + 27
-          );
+          ctx.font = `400 ${line2Size}px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, compactMeta, availW), x + padX, topY + line1Size + gap);
         }
       }
     });
   });
 
-  ctx.restore();
-
   if (unscheduled.length > 0) {
-    drawLandscapeExtraCardsBox(
+    drawLandscapeUnscheduledPillRow(
       ctx,
-      gridX,
-      gridY + gridH + 16,
-      gridW,
+      areaX,
+      areaY + areaH + 14,
+      areaW,
       unscheduledZoneH,
-      `รายวิชาออนไลน์ / ไม่ระบุวัน-เวลาเรียน (${unscheduled.length} วิชา)`,
       unscheduled,
-      'ONLINE',
+      paletteMap,
       canvasTheme
     );
   }
@@ -940,6 +1175,20 @@ function renderPortraitCanvas(
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   const usableH = availableH - gapY * (dayGroups.length - 1);
 
+  const portraitInnerPad = 12;
+  const portraitItemGap = 10;
+  let minItemH = Infinity;
+  dayGroups.forEach((group, idx) => {
+    if (group.items.length === 0) return;
+    const boxH = (weights[idx] / totalWeight) * usableH;
+    const itemH =
+      (boxH - portraitInnerPad * 2 - portraitItemGap * (group.items.length - 1)) /
+      group.items.length;
+    if (itemH < minItemH) minItemH = itemH;
+  });
+  const portraitTier =
+    minItemH >= 104 ? 'tall' : minItemH >= 74 ? 'medium' : minItemH >= 52 ? 'compact' : 'tight';
+
   dayGroups.forEach((group, idx) => {
     const boxH = (weights[idx] / totalWeight) * usableH;
     const boxW = width - padX * 2;
@@ -972,7 +1221,7 @@ function renderPortraitCanvas(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = group.items.length > 0 ? canvasTheme.textPrimary : canvasTheme.textMuted;
-    ctx.font = `700 28px ${FONT_SANS}`;
+    ctx.font = `500 28px ${FONT_SANS}`;
     ctx.fillText(group.dayName, padX + labelW / 2 + 4, cursorY + boxH / 2);
 
     const contentX = padX + labelW + 20;
@@ -981,11 +1230,11 @@ function renderPortraitCanvas(
     if (group.items.length === 0) {
       ctx.textAlign = 'left';
       ctx.fillStyle = canvasTheme.textMuted;
-      ctx.font = `500 24px ${FONT_SANS}`;
+      ctx.font = `400 24px ${FONT_SANS}`;
       ctx.fillText('ไม่มีคาบเรียนในวันนี้', contentX, cursorY + boxH / 2);
     } else {
-      const innerPad = 12;
-      const itemGap = 10;
+      const innerPad = portraitInnerPad;
+      const itemGap = portraitItemGap;
       const itemH =
         (boxH - innerPad * 2 - itemGap * (group.items.length - 1)) / group.items.length;
 
@@ -995,58 +1244,79 @@ function renderPortraitCanvas(
 
         const timeText =
           slot.timeText || `${formatMinuteLabel(slot.start)}–${formatMinuteLabel(slot.end)}`;
+        const innerPadX = 18;
+        const availW = Math.max(contentW - innerPadX * 2, 60);
+        const headerLine = `${timeText}  ·  ${course.code} (Sec ${course.sec})`;
+        const nameLine = course.nameTh || course.nameEn || '';
+        const roomLine = formatRoomLabel(course.section?.room);
+
         ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
 
-        if (itemH >= 104) {
+        if (portraitTier === 'tall') {
+          const lineGap = Math.max(7, Math.min(12, Math.round((itemH - 68) / 4)));
+          const stackH = 68 + lineGap * 2;
+          const topY = iy + Math.max(8, (itemH - stackH) / 2);
+
+          ctx.textBaseline = 'top';
           ctx.fillStyle = palette.code;
-          ctx.font = `700 27px ${FONT_MONO}`;
-          ctx.fillText(
-            truncateText(ctx, `${timeText}  |  ${course.code} (Sec ${course.sec})`, contentW - 32),
-            contentX + 18,
-            iy + itemH * 0.34
-          );
+          ctx.font = `400 24px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, headerLine, availW), contentX + innerPadX, topY);
 
-          ctx.font = `600 25px ${FONT_SANS}`;
           ctx.fillStyle = canvasTheme.textPrimary;
+          ctx.font = `500 23px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, nameLine, availW), contentX + innerPadX, topY + 24 + lineGap);
+
+          ctx.fillStyle = canvasTheme.textSecondary;
+          ctx.font = `400 21px ${FONT_SANS}`;
           ctx.fillText(
-            truncateText(
-              ctx,
-              `${course.nameTh || ''} · ${formatRoomLabel(course.section?.room)}`,
-              contentW - 32
-            ),
-            contentX + 18,
-            iy + itemH * 0.69
+            truncateText(ctx, roomLine, availW),
+            contentX + innerPadX,
+            topY + 24 + lineGap + 23 + lineGap
           );
-        } else if (itemH >= 72) {
+        } else if (portraitTier === 'medium') {
+          const lineGap = Math.max(5, Math.min(9, Math.round((itemH - 58) / 4)));
+          const stackH = 58 + lineGap * 2;
+          const topY = iy + Math.max(6, (itemH - stackH) / 2);
+
+          ctx.textBaseline = 'top';
           ctx.fillStyle = palette.code;
-          ctx.font = `700 24px ${FONT_MONO}`;
-          ctx.fillText(
-            truncateText(ctx, `${timeText}  |  ${course.code} (Sec ${course.sec})`, contentW - 32),
-            contentX + 18,
-            iy + itemH * 0.34
-          );
+          ctx.font = `400 20px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, headerLine, availW), contentX + innerPadX, topY);
 
-          ctx.font = `600 22px ${FONT_SANS}`;
           ctx.fillStyle = canvasTheme.textPrimary;
+          ctx.font = `500 20px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, nameLine, availW), contentX + innerPadX, topY + 20 + lineGap);
+
+          ctx.fillStyle = canvasTheme.textSecondary;
+          ctx.font = `400 18px ${FONT_SANS}`;
           ctx.fillText(
-            truncateText(
-              ctx,
-              `${course.nameTh || ''} · ${formatRoomLabel(course.section?.room)}`,
-              contentW - 32
-            ),
-            contentX + 18,
-            iy + itemH * 0.69
+            truncateText(ctx, roomLine, availW),
+            contentX + innerPadX,
+            topY + 20 + lineGap + 20 + lineGap
           );
+        } else if (portraitTier === 'compact') {
+          const line2 = `${nameLine} · ${roomLine}`;
+          const gap = 5;
+          const stackH = 38;
+          const topY = iy + Math.max(4, (itemH - stackH) / 2);
+
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = palette.code;
+          ctx.font = `400 17px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, headerLine, availW), contentX + innerPadX, topY);
+
+          ctx.fillStyle = canvasTheme.textPrimary;
+          ctx.font = `500 16px ${FONT_SANS}`;
+          ctx.fillText(truncateText(ctx, line2, availW), contentX + innerPadX, topY + 17 + gap);
         } else {
-          const singleFont = Math.max(18, Math.min(22, Math.floor(itemH * 0.42)));
+          ctx.textBaseline = 'middle';
           ctx.fillStyle = palette.code;
-          ctx.font = `700 ${singleFont}px ${FONT_SANS}`;
+          ctx.font = `500 16px ${FONT_SANS}`;
           ctx.fillText(
             truncateText(
               ctx,
-              `${timeText} · ${course.code} ${course.nameTh || ''} (Sec ${course.sec}) · ${course.section?.room || '-'}`,
-              contentW - 28
+              `${timeText} · ${course.code} ${nameLine} (Sec ${course.sec}) · ${roomLine}`,
+              contentW - 32
             ),
             contentX + 16,
             iy + itemH / 2
@@ -1066,6 +1336,7 @@ function renderPortraitCanvas(
       width - padX * 2,
       unscheduledReserve,
       `วิชาออนไลน์ / ไม่ระบุเวลา (${unscheduled.length} วิชา)`,
+      unscheduled,
       'ONLINE',
       canvasTheme
     );
@@ -1160,11 +1431,11 @@ function drawExamPanel(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = canvasTheme.textPrimary;
-  ctx.font = `700 ${isPortrait ? 32 : 28}px ${FONT_SANS}`;
+  ctx.font = `500 ${isPortrait ? 32 : 28}px ${FONT_SANS}`;
   ctx.fillText(panelTitle, x + 22, y + headerH / 2);
 
   const countText = `${entries.length} รายการ`;
-  ctx.font = `600 ${isPortrait ? 20 : 18}px ${FONT_SANS}`;
+  ctx.font = `500 ${isPortrait ? 20 : 18}px ${FONT_SANS}`;
   const pillW = ctx.measureText(countText).width + 28;
   const pillH = isPortrait ? 34 : 30;
   const pillX = x + w - 20 - pillW;
@@ -1185,7 +1456,7 @@ function drawExamPanel(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = canvasTheme.textMuted;
-    ctx.font = `500 ${isPortrait ? 24 : 21}px ${FONT_SANS}`;
+    ctx.font = `400 ${isPortrait ? 24 : 21}px ${FONT_SANS}`;
     ctx.fillText(emptyLabel, x + w / 2, bodyY + bodyH / 2);
     ctx.restore();
     return;
@@ -1208,7 +1479,7 @@ function drawExamPanel(
   const visibleEntries = entries.slice(0, visibleCount);
 
   const layoutMode =
-    cardH >= (isPortrait ? 116 : 110) ? '3line' : cardH >= (isPortrait ? 88 : 80) ? '2line' : '1line';
+    cardH >= (isPortrait ? 120 : 110) ? '3line' : cardH >= (isPortrait ? 88 : 80) ? '2line' : '1line';
 
   visibleEntries.forEach((entry, idx) => {
     const cy = bodyY + idx * (cardH + gap);
@@ -1224,47 +1495,49 @@ function drawExamPanel(
         }
       : basePalette;
 
-    drawCourseBlock(ctx, x + bodyPad, cy, bodyW, cardH, isPortrait ? 14 : 11, cardPalette, isPortrait ? 6 : 5);
+    drawCourseBlock(ctx, x + bodyPad, cy, bodyW, cardH, isPortrait ? 14 : 11, cardPalette, entry.isClash ? 2 : 1.5);
 
-    const innerX = x + bodyPad + (isPortrait ? 20 : 16);
-    let rightReserve = isPortrait ? 20 : 16;
+    const innerPadX = isPortrait ? 18 : 16;
+    const innerX = x + bodyPad + innerPadX;
+    let rightReserve = innerPadX;
 
-    const size1 =
+    const uniformSize =
       layoutMode === '3line'
         ? isPortrait
-          ? 28
-          : 24
+          ? 26
+          : 22
         : layoutMode === '2line'
           ? isPortrait
-            ? 26
-            : 22
+            ? 23
+            : 20
           : isPortrait
-            ? 22
+            ? 21
             : 18;
-    const size2 =
-      layoutMode === '3line' ? (isPortrait ? 26 : 22) : isPortrait ? 23 : 19;
-    const size3 = isPortrait ? 24 : 20;
-    const gap1 = layoutMode === '3line' ? 10 : isPortrait ? 10 : 9;
-    const gap2 = 9;
+    const lineGap =
+      layoutMode === '3line'
+        ? Math.max(10, Math.min(isPortrait ? 18 : 16, Math.round((cardH - uniformSize * 3) / 4)))
+        : layoutMode === '2line'
+          ? Math.max(10, Math.min(isPortrait ? 16 : 14, Math.round((cardH - uniformSize * 2) / 3)))
+          : 0;
 
     const totalStackH =
       layoutMode === '3line'
-        ? size1 + gap1 + size2 + gap2 + size3
+        ? uniformSize * 3 + lineGap * 2
         : layoutMode === '2line'
-          ? size1 + gap1 + size2
-          : size1;
+          ? uniformSize * 2 + lineGap
+          : uniformSize;
     const topY = cy + (cardH - totalStackH) / 2;
 
     if (entry.isClash) {
       const clashLabel = 'สอบชน';
-      ctx.font = `700 ${isPortrait ? 18 : 15}px ${FONT_SANS}`;
+      ctx.font = `500 ${isPortrait ? 18 : 15}px ${FONT_SANS}`;
       const clashW = ctx.measureText(clashLabel).width + 22;
       const clashH = isPortrait ? 30 : 26;
       const clashX = x + bodyPad + bodyW - clashW - 14;
       const clashY =
         layoutMode === '1line'
           ? cy + (cardH - clashH) / 2
-          : Math.max(cy + 8, topY + (size1 - clashH) / 2);
+          : Math.max(cy + 8, topY + (uniformSize - clashH) / 2);
       drawRoundedRect(ctx, clashX, clashY, clashW, clashH, clashH / 2);
       ctx.fillStyle = canvasTheme.dangerText;
       ctx.fill();
@@ -1275,8 +1548,8 @@ function drawExamPanel(
       rightReserve = clashW + 26;
     }
 
-    const availTopW = Math.max(bodyW - (innerX - (x + bodyPad)) - rightReserve, 60);
-    const availFullW = Math.max(bodyW - (innerX - (x + bodyPad)) - 16, 60);
+    const availTopW = Math.max(bodyW - innerPadX - rightReserve, 60);
+    const availFullW = Math.max(bodyW - innerPadX * 2, 60);
     const dateLine = `${entry.dateKey} · ${entry.timeText}`;
     const courseLine = `${entry.code} · ${entry.nameTh || ''}`;
     const metaLine = `Sec ${entry.sec} · ${formatRoomLabel(entry.room)}`;
@@ -1286,37 +1559,41 @@ function drawExamPanel(
     if (layoutMode === '3line') {
       ctx.textBaseline = 'top';
       ctx.fillStyle = cardPalette.code;
-      ctx.font = `700 ${size1}px ${FONT_SANS}`;
+      ctx.font = `400 ${uniformSize}px ${FONT_SANS}`;
       ctx.fillText(truncateText(ctx, dateLine, availTopW), innerX, topY);
 
       ctx.fillStyle = canvasTheme.textPrimary;
-      ctx.font = `600 ${size2}px ${FONT_SANS}`;
-      ctx.fillText(truncateText(ctx, courseLine, availFullW), innerX, topY + size1 + gap1);
+      ctx.font = `500 ${uniformSize}px ${FONT_SANS}`;
+      ctx.fillText(
+        truncateText(ctx, courseLine, availFullW),
+        innerX,
+        topY + uniformSize + lineGap
+      );
 
       ctx.fillStyle = canvasTheme.textSecondary;
-      ctx.font = `500 ${size3}px ${FONT_SANS}`;
+      ctx.font = `400 ${uniformSize}px ${FONT_SANS}`;
       ctx.fillText(
         truncateText(ctx, metaLine, availFullW),
         innerX,
-        topY + size1 + gap1 + size2 + gap2
+        topY + (uniformSize + lineGap) * 2
       );
     } else if (layoutMode === '2line') {
       ctx.textBaseline = 'top';
       ctx.fillStyle = cardPalette.code;
-      ctx.font = `700 ${size1}px ${FONT_SANS}`;
+      ctx.font = `400 ${uniformSize}px ${FONT_SANS}`;
       ctx.fillText(truncateText(ctx, dateLine, availTopW), innerX, topY);
 
       ctx.fillStyle = canvasTheme.textPrimary;
-      ctx.font = `600 ${size2}px ${FONT_SANS}`;
+      ctx.font = `500 ${uniformSize}px ${FONT_SANS}`;
       ctx.fillText(
         truncateText(ctx, `${courseLine} · ${metaLine}`, availFullW),
         innerX,
-        topY + size1 + gap1
+        topY + uniformSize + lineGap
       );
     } else {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = cardPalette.code;
-      ctx.font = `700 ${size1}px ${FONT_SANS}`;
+      ctx.font = `400 ${uniformSize}px ${FONT_SANS}`;
       ctx.fillText(
         truncateText(ctx, `${dateLine} | ${courseLine} · ${metaLine}`, availTopW),
         innerX,
@@ -1338,7 +1615,7 @@ function drawExamPanel(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = canvasTheme.unscheduledOverflowText;
-    ctx.font = `700 ${isPortrait ? 22 : 18}px ${FONT_SANS}`;
+    ctx.font = `500 ${isPortrait ? 22 : 18}px ${FONT_SANS}`;
     ctx.fillText(`+ อีก ${remainingCount} รายการสอบ`, x + bodyPad + bodyW / 2, cy + cardH / 2);
   }
 
