@@ -1,4 +1,4 @@
-import { parseExamWindow } from '../part3-timetable/scheduleUtils';
+import { parseExamWindows } from '../part3-timetable/scheduleUtils';
 
 /**
  * ชุดรายวิชาตัวอย่างตามดราฟต์ Figma (5 วิชา · 13 หน่วยกิต · ไม่ชนกัน)
@@ -365,8 +365,8 @@ export function getSectionClashPreview(section, otherCourses = []) {
   const seenExam = new Set();
 
   const slotsA = section?.slots || [];
-  const midA = parseExamWindow(section?.midterm);
-  const finA = parseExamWindow(section?.final);
+  const midA = parseExamWindows(section?.midterm);
+  const finA = parseExamWindows(section?.final);
 
   for (const other of otherCourses) {
     const slotsB = other?.section?.slots || [];
@@ -382,24 +382,32 @@ export function getSectionClashPreview(section, otherCourses = []) {
       }
     }
 
-    if (midA) {
-      const midB = parseExamWindow(other?.section?.midterm);
-      if (midB && midA.dateKey === midB.dateKey && midA.start < midB.end && midB.start < midA.end) {
-        const ref = `กลางภาคชน ${other.code}`;
-        if (!seenExam.has(ref)) {
-          seenExam.add(ref);
-          examClashRefs.push(ref);
+    if (midA.length > 0) {
+      const midBList = parseExamWindows(other?.section?.midterm);
+      for (const wA of midA) {
+        for (const wB of midBList) {
+          if (wA.dateKey === wB.dateKey && wA.start < wB.end && wB.start < wA.end) {
+            const ref = `กลางภาคชน ${other.code}`;
+            if (!seenExam.has(ref)) {
+              seenExam.add(ref);
+              examClashRefs.push(ref);
+            }
+          }
         }
       }
     }
 
-    if (finA) {
-      const finB = parseExamWindow(other?.section?.final);
-      if (finB && finA.dateKey === finB.dateKey && finA.start < finB.end && finB.start < finA.end) {
-        const ref = `ปลายภาคชน ${other.code}`;
-        if (!seenExam.has(ref)) {
-          seenExam.add(ref);
-          examClashRefs.push(ref);
+    if (finA.length > 0) {
+      const finBList = parseExamWindows(other?.section?.final);
+      for (const wA of finA) {
+        for (const wB of finBList) {
+          if (wA.dateKey === wB.dateKey && wA.start < wB.end && wB.start < wA.end) {
+            const ref = `ปลายภาคชน ${other.code}`;
+            if (!seenExam.has(ref)) {
+              seenExam.add(ref);
+              examClashRefs.push(ref);
+            }
+          }
         }
       }
     }
