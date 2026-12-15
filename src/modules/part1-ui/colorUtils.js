@@ -192,16 +192,16 @@ export function deriveCourseCardPalette(accentHex, theme = 'light') {
   if (theme === 'dark') {
     return {
       accent: base,
-      bg: mixHex(base, '#191919', 0.86),
-      border: mixHex(base, '#232323', 0.68),
+      bg: mixHex(base, '#191919', 0.8),
+      border: mixHex(base, '#232323', 0.54),
       code: mixHex(base, '#ffffff', 0.42),
     };
   }
 
   return {
     accent: base,
-    bg: mixHex(base, '#ffffff', 0.9),
-    border: mixHex(base, '#ffffff', 0.72),
+    bg: mixHex(base, '#ffffff', 0.85),
+    border: mixHex(base, '#ffffff', 0.58),
     code: mixHex(base, '#0f172a', 0.28),
   };
 }
@@ -225,7 +225,7 @@ export function hexToHue(hex) {
     h = (rn - gn) / delta + 4;
   }
   const deg = Math.round(h * 60);
-  return deg < 0 ? deg + 360 : deg;
+  return ((deg % 360) + 360) % 360;
 }
 
 export function hueToHex(hue, theme = 'light') {
