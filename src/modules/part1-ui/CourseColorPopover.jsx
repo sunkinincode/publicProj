@@ -487,10 +487,6 @@ export function CourseColorPopover({
                       }}
                     >
                       <span
-                        className="m1-live-tint-bar"
-                        style={{ backgroundColor: previewPalette.accent }}
-                      />
-                      <span
                         className="m1-live-tint-text"
                         style={{ color: previewPalette.code }}
                       >
@@ -512,12 +508,13 @@ export function CourseColorPopover({
                       )
                     }
                     className="m1-hue-slider"
+                    style={{ '--m1-slider-thumb': activeHex }}
                     aria-label="ปรับเฉดสี"
                   />
 
                   <div className="m1-inline-color-meta-row">
                     <p className="m1-color-helper">
-                      พื้นการ์ดจะปรับให้อ่อนกว่าแถบสีอัตโนมัติ
+                      พื้นการ์ดจะปรับโทนสีอ่อนให้อ่านง่ายอัตโนมัติ
                     </p>
                     <button
                       type="button"

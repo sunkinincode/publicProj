@@ -602,7 +602,6 @@ export function FigmaTimetable({
                         }}
                         title={`${course.code} ${course.nameTh} · Sec ${course.sec} · ${slot.timeText || ''} (คลิกเพื่อดูรายละเอียดและเปลี่ยนสี · ลากเพื่อสลับ Sec)`}
                       >
-                        <span className="m1-card-accent-bar" aria-hidden="true" />
                         <div className="m1-card-body">
                           <div className="m1-card-top">
                             <span className="m1-card-code">{course.code}</span>
@@ -661,7 +660,6 @@ export function FigmaTimetable({
                 style={{
                   backgroundColor: palette.bg,
                   borderColor: palette.border,
-                  borderLeftColor: palette.accent,
                 }}
               >
                 <span className="m1-code-badge-inline" style={{ color: palette.code }}>
@@ -1009,7 +1007,6 @@ export function MobileTimetableView({
                       }}
                       onClick={() => openColorPopover(course.code)}
                     >
-                      <span className="m1-mobile-item-bar" aria-hidden="true" />
                       <span className="m1-mobile-item-body">
                         <span className="m1-mobile-item-time">
                           {formatMinTime(slot.start)} – {formatMinTime(slot.end)}
@@ -1144,7 +1141,6 @@ export function MobileTimetableView({
                               }}
                               onClick={() => openColorPopover(course.code)}
                             >
-                              <span className="m1-weekly-card-bar" aria-hidden="true" />
                               <span className="m1-weekly-card-body">
                                 <span className="m1-weekly-card-top">
                                   <span className="m1-weekly-card-code">{course.code}</span>
