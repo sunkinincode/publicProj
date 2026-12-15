@@ -19,7 +19,7 @@ import {
   decodeScheduleShareHash,
 } from './modules/part1-ui/sampleCourses';
 import { PlanShareSlot } from './modules/part4-plan-share/PlanShareSlot';
-import { getCoursesSignature } from './modules/part4-plan-share/planStore';
+import { DEFAULT_PLAN_NAMES, getCoursesSignature } from './modules/part4-plan-share/planStore';
 
 const PLANS_STORAGE_KEY = 'psu-schedule-part1-plans-v1';
 
@@ -74,9 +74,11 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
+  const [part4OpenRequest, setPart4OpenRequest] = useState(null);
   const hydratedCampusFilesRef = useRef(new Set());
 
   const [planState, setPlanState] = useState(loadInitialPlanState);
+  const [planNames, setPlanNames] = useState(DEFAULT_PLAN_NAMES);
 
   useEffect(() => {
     try {
@@ -264,24 +266,33 @@ export default function App() {
 
   const handleSyncPlansState = useCallback((nextSynced) => {
     if (!nextSynced || !['A', 'B', 'C'].includes(nextSynced.activePlan)) return;
+    if (nextSynced.planNames) {
+      setPlanNames((prev) => {
+        const nextA = nextSynced.planNames.A || DEFAULT_PLAN_NAMES.A;
+        const nextB = nextSynced.planNames.B || DEFAULT_PLAN_NAMES.B;
+        const nextC = nextSynced.planNames.C || DEFAULT_PLAN_NAMES.C;
+        if (prev.A === nextA && prev.B === nextB && prev.C === nextC) {
+          return prev;
+        }
+        return { A: nextA, B: nextB, C: nextC };
+      });
+    }
     setPlanState((prev) => {
-      const nextA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
-      const nextB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
-      const nextC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
-      const unchanged =
-        prev.activePlan === nextSynced.activePlan &&
-        getCoursesSignature(prev.plans.A) === getCoursesSignature(nextA) &&
-        getCoursesSignature(prev.plans.B) === getCoursesSignature(nextB) &&
-        getCoursesSignature(prev.plans.C) === getCoursesSignature(nextC);
-      if (unchanged) {
+      const rawA = Array.isArray(nextSynced.plans?.A) ? nextSynced.plans.A : [];
+      const rawB = Array.isArray(nextSynced.plans?.B) ? nextSynced.plans.B : [];
+      const rawC = Array.isArray(nextSynced.plans?.C) ? nextSynced.plans.C : [];
+      const sameA = getCoursesSignature(prev.plans.A) === getCoursesSignature(rawA);
+      const sameB = getCoursesSignature(prev.plans.B) === getCoursesSignature(rawB);
+      const sameC = getCoursesSignature(prev.plans.C) === getCoursesSignature(rawC);
+      if (prev.activePlan === nextSynced.activePlan && sameA && sameB && sameC) {
         return prev;
       }
       return {
         activePlan: nextSynced.activePlan,
         plans: {
-          A: nextA,
-          B: nextB,
-          C: nextC,
+          A: sameA ? prev.plans.A : rawA,
+          B: sameB ? prev.plans.B : rawB,
+          C: sameC ? prev.plans.C : rawC,
         },
       };
     });
@@ -358,6 +369,14 @@ export default function App() {
     setReloadTick((n) => n + 1);
   }, []);
 
+  const handleOpenPart4Share = useCallback(() => {
+    setPart4OpenRequest((prev) => ({
+      nonce: Math.max(Date.now(), (prev?.nonce || 0) + 1),
+      mode: 'share',
+      tab: 'json',
+    }));
+  }, []);
+
   const handleRemoveCourse = useCallback(
     (subjectId) => {
       setEnrolledCourses((prev) => prev.filter((item) => item.subjectId !== subjectId));
@@ -413,8 +432,10 @@ export default function App() {
       <FigmaTopbar
         activePlan={activePlan}
         plans={planState.plans}
+        planNames={planNames}
         onSelectPlan={handleSelectPlan}
         enrolledCourses={enrolledCourses}
+        onOpenShare={handleOpenPart4Share}
         planActionsSlot={
           <PlanShareSlot
             enrolledCourses={enrolledCourses}
@@ -422,7 +443,9 @@ export default function App() {
             activePlanId={activePlan}
             onSyncPlansState={handleSyncPlansState}
             showQuickTabs={false}
+            splitShareMode={true}
             triggerLabel="จัดการแผน"
+            externalOpenRequest={part4OpenRequest}
             subjects={timetableSubjects}
             manifest={manifest}
             semesterId={semesterId}

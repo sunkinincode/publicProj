@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_PLAN_NAMES,
   PLAN_IDS,
   PLAN_STORAGE_KEY,
   cloneCourses,
@@ -39,7 +40,13 @@ export function useMultiPlan({
   onSyncPlansState = null,
   storageKey = PLAN_STORAGE_KEY,
 } = {}) {
-  const [state, setState] = useState(() => loadPlansState(storageKey));
+  const [state, setState] = useState(() => {
+    const loaded = loadPlansState(storageKey);
+    if (isValidPlanId(externalActivePlanId) && loaded.activePlanId !== externalActivePlanId) {
+      return switchActivePlan(loaded, externalActivePlanId);
+    }
+    return loaded;
+  });
   const [storageError, setStorageError] = useState(null);
 
   const stateRef = useRef(state);
@@ -47,6 +54,9 @@ export function useMultiPlan({
 
   const didHydrateRef = useRef(false);
   const pendingPushSigRef = useRef(null);
+  const externalActivePlanIdRef = useRef(externalActivePlanId);
+  externalActivePlanIdRef.current = externalActivePlanId;
+  const pendingInternalPlanRef = useRef(null);
 
   const pushScheduleToApp = useCallback(
     (nextCourses) => {
@@ -65,6 +75,7 @@ export function useMultiPlan({
     if (!isValidPlanId(externalActivePlanId)) {
       return;
     }
+    pendingInternalPlanRef.current = null;
     const current = stateRef.current;
     if (externalActivePlanId === current.activePlanId) {
       return;
@@ -106,8 +117,13 @@ export function useMultiPlan({
     if (pendingPushSigRef.current !== null) {
       if (incomingSig === pendingPushSigRef.current) {
         pendingPushSigRef.current = null;
+        return;
       }
-      return;
+      if (isValidPlanId(externalActivePlanId) && externalActivePlanId === current.activePlanId) {
+        pendingPushSigRef.current = null;
+      } else {
+        return;
+      }
     }
 
     if (incomingSig !== activeSig) {
@@ -126,12 +142,23 @@ export function useMultiPlan({
     if (typeof onSyncPlansState !== 'function') {
       return;
     }
+    const extPlanId = externalActivePlanIdRef.current;
+    const isStaleAgainstExternal =
+      isValidPlanId(extPlanId) &&
+      state.activePlanId !== extPlanId &&
+      pendingInternalPlanRef.current !== state.activePlanId;
+    const syncedActivePlan = isStaleAgainstExternal ? extPlanId : state.activePlanId;
     onSyncPlansState({
-      activePlan: state.activePlanId,
+      activePlan: syncedActivePlan,
       plans: {
         A: cloneCourses(state.plans.A?.courses || []),
         B: cloneCourses(state.plans.B?.courses || []),
         C: cloneCourses(state.plans.C?.courses || []),
+      },
+      planNames: {
+        A: state.plans.A?.name || DEFAULT_PLAN_NAMES.A,
+        B: state.plans.B?.name || DEFAULT_PLAN_NAMES.B,
+        C: state.plans.C?.name || DEFAULT_PLAN_NAMES.C,
       },
     });
   }, [state, onSyncPlansState]);
@@ -143,10 +170,13 @@ export function useMultiPlan({
       if (nextState === current) {
         return;
       }
+      pendingInternalPlanRef.current = targetPlanId;
       stateRef.current = nextState;
       setState(nextState);
       if (typeof onSyncPlansState === 'function') {
-        pendingPushSigRef.current = getCoursesSignature(nextState.plans[targetPlanId].courses);
+        const prevSig = getCoursesSignature(current.plans[current.activePlanId]?.courses || []);
+        const targetSig = getCoursesSignature(nextState.plans[targetPlanId].courses);
+        pendingPushSigRef.current = targetSig !== prevSig ? targetSig : null;
       } else {
         pushScheduleToApp(nextState.plans[targetPlanId].courses);
       }
